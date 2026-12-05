@@ -1,0 +1,110 @@
+#include <string>
+
+#include "app/widgets.h"
+
+namespace siu {
+namespace {
+
+using namespace theme;
+
+constexpr Rect kPanel = {120.0f, 44.0f, 1040.0f, 632.0f};
+constexpr Rect kExit = {160.0f, 598.0f, 200.0f, 60.0f};
+constexpr Rect kClose = {920.0f, 598.0f, 200.0f, 60.0f};
+constexpr float kLinePitch = 37.0f;
+
+struct Line {
+    const char* keys;
+    const char* what;
+};
+
+const Line kEverywhere[] = {
+    {"+", "play or stop"},
+    {"-", "pads or sequencer"},
+    {"l  r", "bank a to d"},
+    {"zl + l  r", "pattern 1 to 8"},
+    {"zr", "hold to record your hits"},
+    {"zl + zr", "hold and hit a pad to erase it"},
+    {"left stick click", "tap the tempo"},
+    {"zl + left stick click", "metronome"},
+    {"zl + right stick click", "more swing"},
+    {"zl + plus", "save"},
+    {"zl + minus", "undo"},
+};
+
+const Line kPads[] = {
+    {"d-pad", "pads 1 to 4"},
+    {"b  y  x  a", "pads 5 to 8"},
+    {"zl", "hold for pads 9 to 16"},
+};
+
+const Line kSequencer[] = {
+    {"d-pad", "move around the grid"},      {"a", "step on or off"},       {"x  y", "louder or softer"},
+    {"zl + up  down", "pitch of the step"}, {"zl + y", "clear the track"}, {"zl + x", "clear the pattern"},
+};
+
+template <size_t Count>
+float drawLines(Canvas& canvas, const Line (&lines)[Count], float x, float y, float keyWidth) {
+    for (const Line& line : lines) {
+        canvas.roundRect({x, y - 16.0f, keyWidth, 32.0f}, 10.0f, kPutty);
+        canvas.text(Font::Label, kTextSmall, line.keys, x + keyWidth * 0.5f, y, kInk, AlignX::Center);
+        canvas.text(Font::Label, kTextSmall, line.what, x + keyWidth + 14.0f, y, kInk);
+        y += kLinePitch;
+    }
+    return y;
+}
+
+}  // namespace
+
+bool HelpOverlay::claim(App& app, Touch& touch) {
+    if (kExit.contains(touch.x, touch.y)) {
+        touch.zone = Zone::HelpExit;
+    } else if (kClose.contains(touch.x, touch.y) || !kPanel.contains(touch.x, touch.y)) {
+        touch.zone = Zone::HelpClose;  // the close button, or anywhere beside the panel
+    } else {
+        touch.zone = Zone::Blocked;
+    }
+    (void)app;
+    return true;
+}
+
+void HelpOverlay::update(App& app, double) {
+    // Act when the finger lifts, so the touch that closes the panel cannot hit what is under it.
+    for (const Touch& touch : app.input().touches()) {
+        if (!touch.ended) continue;
+        if (touch.zone == Zone::HelpExit) app.quit();
+        if (touch.zone == Zone::HelpClose) app.ui.helpOpen = false;
+    }
+}
+
+void HelpOverlay::draw(App& app) {
+    Canvas& canvas = app.canvas();
+    canvas.rect({0.0f, 0.0f, kScreenWidth, kScreenHeight}, kInk.withAlpha(150));
+    canvas.outlineRoundRect(kPanel, 30.0f, 4.0f, kInk, kPaper);
+
+    const float left = kPanel.x + 40.0f;
+    const float right = kPanel.x + 560.0f;
+    canvas.text(Font::Label, kTextTitle, "how to play", left, kPanel.y + 40.0f, kInk);
+    canvas.text(Font::Label, kTextSmall, std::string("switch it up ") + app.version(), kPanel.right() - 40.0f,
+                kPanel.y + 40.0f, kInkSoft, AlignX::Right);
+
+    const float captionY = kPanel.y + 86.0f;
+    const float firstLineY = kPanel.y + 124.0f;
+    canvas.text(Font::Label, kTextSmall, "everywhere", left, captionY, app.accent());
+    drawLines(canvas, kEverywhere, left, firstLineY, 204.0f);
+
+    canvas.text(Font::Label, kTextSmall, "on the pads", right, captionY, kTomato);
+    float y = drawLines(canvas, kPads, right, firstLineY, 160.0f);
+    canvas.text(Font::Label, kTextSmall, "touch: loud in the middle, soft at the edge", right, y, kInkSoft);
+    y += kLinePitch + 2.0f;
+    canvas.text(Font::Label, kTextSmall, "in the sequencer", right, y, kSky);
+    y = drawLines(canvas, kSequencer, right, y + 38.0f, 160.0f);
+    canvas.text(Font::Label, kTextSmall, "touch: swipe to paint, drag up or down for level", right, y, kInkSoft);
+
+    drawChip(canvas, kExit, kPaper);
+    canvas.text(Font::Label, kTextBody, "exit app", kExit.centerX(), kExit.centerY(), kInk, AlignX::Center);
+    canvas.text(Font::Label, kTextSmall, "or hold + and - together", kExit.right() + 18.0f, kExit.centerY(), kInkSoft);
+    drawChip(canvas, kClose, app.accent());
+    canvas.text(Font::Label, kTextBody, "got it", kClose.centerX(), kClose.centerY(), kInk, AlignX::Center);
+}
+
+}  // namespace siu

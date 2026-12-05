@@ -1,0 +1,196 @@
+# Architecture
+
+Switch It Up is one C++17 program in three layers. Each layer only knows the
+ones below it.
+
+```
+ platform                    app                                   core
++------------------+   +----------------------------------+   +------------------+
+| Switch: libnx    |   | Input    presses, repeats, touch |   | Engine           |
+| pad and touch    |-->| App      state and actions       |-->|  pads, voices,   |
+| Desktop: keys,   |   | screens  top bar, pads, steps    |   |  sequencer clock |
+| mouse, gamepad   |   | Canvas   one texture, one batch  |   | kits, wav, files |
++------------------+   +----------------------------------+   +------------------+
+   fills RawInput          sends commands, reads state           render() runs on
+   once per frame                                                the audio thread
+```
+
+| Folder | What lives there | May use |
+| --- | --- | --- |
+| `src/core` | Audio engine, sequencer, built-in kits, WAV and project files | The C++ standard library only |
+| `src/app` | The app: input handling, screens, drawing | `core`, SDL2, SDL2_ttf |
+| `src/platform` | Buttons, touch, data folder and memory mode, once for the Switch and once for the desktop | `app/input.h`, SDL2, libnx (Switch file only) |
+
+Keeping `core` free of SDL and libnx is what lets the unit tests and the
+offline renderer run anywhere, and it keeps the door open for other front
+ends.
+
+## Threads
+
+| Thread | Runs | Talks to the others through |
+| --- | --- | --- |
+| UI (main) | Input, update, draw, 60 times a second | Engine commands and atomics |
+| Audio (owned by SDL) | `AudioOutput::callback`, which calls `Engine::render` | Atomics it publishes |
+| Loader (short-lived) | Reads your WAV files when the app starts | A locked list the UI thread empties in `SoundBank::poll` |
+
+## The rules of the audio thread
+
+`Engine::render` decides when every sound starts, so it has to finish on time,
+every time. Inside it and everything it calls:
+
+- no memory allocation and no freeing,
+- no locks,
+- no file access and no logging,
+- no work that can take longer on one block than on another, such as a loop
+  over a list that can grow.
+
+The UI thread reaches the engine in two ways:
+
+- **Commands** for things that must happen in order: a pad hit, play, stop.
+  They travel through a lock-free queue (`core/spsc_queue.h`) and are applied
+  at the start of the next audio block.
+- **Atomics** for everything that is a value: tempo, swing, pad settings and
+  the pattern itself. Every step of every pattern is one `std::atomic<uint16_t>`
+  holding velocity and pitch, so the UI can paint steps while the sequencer
+  reads them.
+
+In the other direction the engine publishes what the screen needs (current
+step, position in the bar, trigger counters per pad, peak level) as atomics.
+The UI never waits for the audio thread and the audio thread never waits for
+the UI.
+
+A sample handed to `Engine::setPadSample` must stay alive for as long as the
+engine could play it. The app never frees a sample while it runs.
+
+## The clock and the sequencer
+
+The engine counts time in steps (sixteenths). For every audio block it works
+out how many frames are left until the next step. If a step falls inside the
+block, the block is split there: mix up to the step, fire it, mix on. A hit
+therefore starts on its exact sample no matter how large the audio buffer is.
+The unit test `block size does not change timing` guards this.
+
+- **Swing** delays every second sixteenth. 50 % is straight, 66 % is a triplet
+  feel.
+- **Tempo** is read again for every block, so it can change while playing.
+- **Pattern changes** wait for the bar line when the transport runs.
+- **Live recording** writes a hit to the nearest step. If that step is still
+  ahead, the engine remembers not to play it a second time when the playhead
+  gets there.
+
+## Voices
+
+There are 16 voices, plus 8 spare slots that only hold fade-outs. Hitting a
+pad that is still sounding restarts it, and a pad can silence others through a
+choke group (the closed hat cuts the open hat). In both cases, and when the
+oldest voice has to make room, the old sound fades over 3 ms in a spare slot
+instead of stopping dead, which would click.
+
+Each voice reads its sample with linear interpolation, so pitch is just a
+playback rate. The sum of all voices goes through a limiter that reacts at
+once and recovers over roughly 140 ms.
+
+## Built-in kits
+
+`core/kits.cpp` builds both kits from scratch when the app starts: sine
+bodies with a falling pitch, band-limited saw and square waves, filtered
+noise, a little FM and formant filtering for the voices. The result is 32
+mono samples, about 3 MB of memory. No audio files are shipped.
+
+Building the kits takes about 50 ms on a desktop computer. The Switch is
+several times slower, and the time has not been measured on hardware yet.
+
+`siu-render --kits <dir>` writes every sound to a WAV file so you can listen
+to a change without starting the app, and `siu-render --demo <file.wav>`
+renders the demo beat.
+
+## Drawing
+
+The Switch GPU is small, and every change of texture or shader is a separate
+draw call. `Canvas` therefore draws everything from **one texture**:
+
+- The top of a 1024 x 1024 atlas holds white discs in four sizes, a triangle
+  and a solid block. Rounded rectangles are four disc quarters and three
+  bars. Colour comes from tinting.
+- Text is rendered once per string with SDL2_ttf and packed onto shelves in
+  the rest of the atlas. When the atlas is full the strings are wiped and
+  come back as they are drawn again.
+
+Because every shape and every letter comes from the same texture, SDL merges a
+whole frame into a single draw call. When you add something to draw, build it
+from `Canvas` calls. Do not call `SDL_RenderFillRect`, `SDL_RenderDrawLine` or
+bind another texture in the middle of a frame, because each of those splits
+the batch.
+
+The UI is laid out for 1280 x 720, the size of the Switch screen. SDL scales
+it for the TV when docked and for the window on a desktop.
+
+## Input
+
+The platform layer fills a `RawInput` once per frame: held buttons, sticks and
+up to ten touch points in screen coordinates. `Input` turns that into presses,
+releases, auto-repeat for the D-pad and the life of each touch.
+
+A touch belongs to the widget that claims it on the frame it lands
+(`Touch::zone`), and stays with that widget until the finger lifts. That is
+what keeps a swipe that started on the step grid from pressing a button in the
+top bar on its way.
+
+Every pad hit, whatever its source, goes through `App::hitPad`. The screens
+never call the engine's trigger directly, so recording, erasing and the
+animations behave the same for touch, buttons and keyboard.
+
+### Adding another way to play
+
+Joy-Con motion, rumble or a MIDI keyboard fit into this without changes to the
+screens:
+
+1. Read the device in `platform_switch.cpp` and add what you read to
+   `RawInput` (for motion: acceleration and angular velocity per Joy-Con).
+2. Turn the raw data into musical events in `src/app`, in a class with no
+   SDL or libnx in it, so it can be unit tested with recorded data.
+3. Call `App::hitPad` for hits. Effects get their own action on `App`.
+
+## Files
+
+**Projects** are plain text (`core/project.h`), one line per step, so they can
+be read, compared and repaired by hand. Saving writes a temporary file first
+and replaces the old file only when the new one is complete, so a full card
+never leaves half a project behind. If the app is cut off between those two
+steps, the next start finishes the job.
+
+**WAV files** go through a parser of our own (`core/wav.cpp`) that accepts
+8, 16, 24 and 32 bit PCM and 32 and 64 bit float, checks every size it reads
+and never trusts the lengths in the header. It is covered by tests with
+broken and truncated files. A file from the internet must not be able to
+crash the app. The same goes for numbers: the engine ignores a tempo or a
+level that is not a finite number, because a NaN in the clock would stall
+it.
+
+## Tests and the tour
+
+- `siu-tests` covers the engine, the file formats and the input handling. It
+  has no dependencies and runs in a fraction of a second:
+  `ctest --preset desktop`.
+- `switch-it-up --tour <dir>` drives the real app with scripted input and
+  saves a picture of every screen. With `SDL_VIDEODRIVER=dummy` and
+  `SDL_AUDIODRIVER=dummy` it needs neither a display nor a sound card. CI
+  runs it on every change and keeps the pictures, and the screenshots in the
+  README come from it.
+
+## Switch specifics
+
+- Buttons and touch are read straight from libnx (`padUpdate`,
+  `hidGetTouchScreenStates`). SDL's joystick subsystem is not started.
+- Sound goes through SDL's audio device, which sits on the system's audio
+  renderer, at 48 kHz, 16 bit stereo, 512 frames per buffer.
+- `appletGetAppletType` tells the app whether it has the full memory of the
+  console. In applet mode it loads fewer of your samples.
+- While a beat plays, `appletSetMediaPlaybackState` keeps the screen from
+  dimming.
+- Nobody sees `stderr` on a console, so `logLine` (`core/log.h`) also writes
+  to `log.txt` in the app's folder: how the app started, what it loaded and
+  how many frames were late. Log events, not frames, and never from the
+  audio thread.
+- Configure with `-DSIU_NXLINK=ON` to send that output to a computer that
+  runs `nxlink -s` as well.

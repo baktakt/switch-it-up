@@ -1,0 +1,26 @@
+name: Idea or feature request
+description: Suggest something the app should do
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have a look at the [roadmap](https://github.com/baktakt/switch-it-up/blob/main/docs/ROADMAP.md) first. If your idea is on it, a comment on what matters most to you is just as welcome.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to be able to do?
+      description: Describe it from the player's side. What are you trying to make, and what is in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How could it work?
+      description: Buttons, gestures, what you would see and hear. Sketches are welcome.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Would you like to help build it?
+      options:
+        - label: I could work on this

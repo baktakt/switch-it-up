@@ -1,0 +1,232 @@
+// Desktop build, for development: the keyboard stands in for the Switch
+// buttons, the mouse for a finger. A game controller works too.
+//
+//   pads         z x c v / a s d f / q w e r / 1 2 3 4   (bottom row first)
+//   d-pad        arrow keys
+//   a b x y      l k i j
+//   l, r         u, o
+//   zl, zr       left shift, right shift
+//   plus         space or return
+//   minus        tab or backspace
+//   stick clicks t (left), y (right)
+//   quit         escape
+#include "platform/platform.h"
+
+#include <cstdlib>
+
+namespace siu {
+namespace platform {
+namespace {
+
+uint32_t keyButtons = 0;
+uint32_t padKeys = 0;
+bool mouseDown = false;
+float mouseX = 0.0f, mouseY = 0.0f;
+bool quitRequested = false;
+SDL_GameController* controller = nullptr;
+
+struct Finger {
+    SDL_FingerID id;
+    float x, y;
+};
+Finger fingers[kMaxTouches];
+int fingerCount = 0;
+
+uint32_t buttonForKey(SDL_Keycode key) {
+    switch (key) {
+        case SDLK_LEFT: return Button::Left;
+        case SDLK_RIGHT: return Button::Right;
+        case SDLK_UP: return Button::Up;
+        case SDLK_DOWN: return Button::Down;
+        case SDLK_l: return Button::A;
+        case SDLK_k: return Button::B;
+        case SDLK_i: return Button::X;
+        case SDLK_j: return Button::Y;
+        case SDLK_u: return Button::L;
+        case SDLK_o: return Button::R;
+        case SDLK_LSHIFT: return Button::ZL;
+        case SDLK_RSHIFT: return Button::ZR;
+        case SDLK_SPACE:
+        case SDLK_RETURN: return Button::Plus;
+        case SDLK_TAB:
+        case SDLK_BACKSPACE: return Button::Minus;
+        case SDLK_t: return Button::StickL;
+        case SDLK_y: return Button::StickR;
+        default: return 0;
+    }
+}
+
+int padForKey(SDL_Keycode key) {
+    static const SDL_Keycode kKeys[16] = {SDLK_z, SDLK_x, SDLK_c, SDLK_v, SDLK_a, SDLK_s, SDLK_d, SDLK_f,
+                                          SDLK_q, SDLK_w, SDLK_e, SDLK_r, SDLK_1, SDLK_2, SDLK_3, SDLK_4};
+    for (int i = 0; i < 16; ++i) {
+        if (kKeys[i] == key) return i;
+    }
+    return -1;
+}
+
+void removeFinger(SDL_FingerID id) {
+    for (int i = 0; i < fingerCount; ++i) {
+        if (fingers[i].id == id) {
+            fingers[i] = fingers[--fingerCount];
+            return;
+        }
+    }
+}
+
+uint32_t controllerButtons() {
+    if (!controller) return 0;
+    // SDL names buttons by position on an Xbox pad: translate to the Switch layout.
+    static const struct {
+        SDL_GameControllerButton from;
+        uint32_t to;
+    } kMap[] = {
+        {SDL_CONTROLLER_BUTTON_A, Button::B},
+        {SDL_CONTROLLER_BUTTON_B, Button::A},
+        {SDL_CONTROLLER_BUTTON_X, Button::Y},
+        {SDL_CONTROLLER_BUTTON_Y, Button::X},
+        {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, Button::L},
+        {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, Button::R},
+        {SDL_CONTROLLER_BUTTON_START, Button::Plus},
+        {SDL_CONTROLLER_BUTTON_BACK, Button::Minus},
+        {SDL_CONTROLLER_BUTTON_DPAD_LEFT, Button::Left},
+        {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, Button::Right},
+        {SDL_CONTROLLER_BUTTON_DPAD_UP, Button::Up},
+        {SDL_CONTROLLER_BUTTON_DPAD_DOWN, Button::Down},
+        {SDL_CONTROLLER_BUTTON_LEFTSTICK, Button::StickL},
+        {SDL_CONTROLLER_BUTTON_RIGHTSTICK, Button::StickR},
+    };
+    uint32_t buttons = 0;
+    for (const auto& entry : kMap) {
+        if (SDL_GameControllerGetButton(controller, entry.from)) buttons |= entry.to;
+    }
+    if (SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16000) buttons |= Button::ZL;
+    if (SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16000) buttons |= Button::ZR;
+    return buttons;
+}
+
+float axis(SDL_GameControllerAxis which) {
+    if (!controller) return 0.0f;
+    const float value = static_cast<float>(SDL_GameControllerGetAxis(controller, which)) / 32767.0f;
+    return (value > -0.15f && value < 0.15f) ? 0.0f : value;
+}
+
+}  // namespace
+
+void init() {
+    // A touch must not also arrive as a mouse click, and the other way around.
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
+    SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
+}
+
+void shutdown() {
+    if (controller) SDL_GameControllerClose(controller);
+    controller = nullptr;
+    SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
+}
+
+void handleEvent(const SDL_Event& event) {
+    switch (event.type) {
+        case SDL_KEYDOWN:
+        case SDL_KEYUP: {
+            if (event.key.repeat) break;
+            const bool down = event.type == SDL_KEYDOWN;
+            const SDL_Keycode key = event.key.keysym.sym;
+            if (key == SDLK_ESCAPE && down) quitRequested = true;
+            const uint32_t button = buttonForKey(key);
+            if (button) keyButtons = down ? (keyButtons | button) : (keyButtons & ~button);
+            const int pad = padForKey(key);
+            if (pad >= 0) padKeys = down ? (padKeys | (1u << pad)) : (padKeys & ~(1u << pad));
+            break;
+        }
+        case SDL_MOUSEBUTTONDOWN:
+        case SDL_MOUSEBUTTONUP:
+            if (event.button.button == SDL_BUTTON_LEFT) {
+                mouseDown = event.type == SDL_MOUSEBUTTONDOWN;
+                mouseX = static_cast<float>(event.button.x);
+                mouseY = static_cast<float>(event.button.y);
+            }
+            break;
+        case SDL_MOUSEMOTION:
+            mouseX = static_cast<float>(event.motion.x);
+            mouseY = static_cast<float>(event.motion.y);
+            break;
+        case SDL_FINGERDOWN:
+        case SDL_FINGERMOTION: {
+            // Finger positions arrive as 0..1 across the drawing area.
+            const float x = event.tfinger.x * 1280.0f;
+            const float y = event.tfinger.y * 720.0f;
+            bool known = false;
+            for (int i = 0; i < fingerCount; ++i) {
+                if (fingers[i].id == event.tfinger.fingerId) {
+                    fingers[i].x = x;
+                    fingers[i].y = y;
+                    known = true;
+                }
+            }
+            if (!known && fingerCount < kMaxTouches - 1) fingers[fingerCount++] = {event.tfinger.fingerId, x, y};
+            break;
+        }
+        case SDL_FINGERUP: removeFinger(event.tfinger.fingerId); break;
+        case SDL_CONTROLLERDEVICEADDED:
+            if (!controller) controller = SDL_GameControllerOpen(event.cdevice.which);
+            break;
+        case SDL_CONTROLLERDEVICEREMOVED:
+            if (controller &&
+                SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(controller)) == event.cdevice.which) {
+                SDL_GameControllerClose(controller);
+                controller = nullptr;
+            }
+            break;
+        default: break;
+    }
+}
+
+void readInput(RawInput& input) {
+    input.buttons = keyButtons | controllerButtons();
+    input.padKeys = padKeys;
+    input.leftX = axis(SDL_CONTROLLER_AXIS_LEFTX);
+    input.leftY = axis(SDL_CONTROLLER_AXIS_LEFTY);
+    input.rightX = axis(SDL_CONTROLLER_AXIS_RIGHTX);
+    input.rightY = axis(SDL_CONTROLLER_AXIS_RIGHTY);
+    input.quit = quitRequested;
+
+    if (mouseDown) {
+        RawInput::Point& point = input.touches[input.touchCount++];
+        point.id = 1000;  // never collides with a finger
+        point.x = mouseX;
+        point.y = mouseY;
+    }
+    for (int i = 0; i < fingerCount && input.touchCount < kMaxTouches; ++i) {
+        RawInput::Point& point = input.touches[input.touchCount++];
+        point.id = static_cast<int>(fingers[i].id & 0xFF);
+        point.x = fingers[i].x;
+        point.y = fingers[i].y;
+    }
+}
+
+std::string dataDirectory() {
+    if (const char* custom = std::getenv("SIU_DATA_DIR")) {
+        std::string path = custom;
+        if (!path.empty() && path.back() != '/') path += '/';
+        return path;
+    }
+    char* preferred = SDL_GetPrefPath("switch-it-up", "switch-it-up");
+    if (!preferred) return "./";
+    std::string path = preferred;
+    SDL_free(preferred);
+    for (char& c : path) {
+        if (c == '\\') c = '/';
+    }
+    return path;
+}
+
+bool limitedMemory() { return false; }
+
+void setPlaybackActive(bool) {}
+
+const char* name() { return "desktop"; }
+
+}  // namespace platform
+}  // namespace siu

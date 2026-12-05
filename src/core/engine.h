@@ -1,0 +1,179 @@
+// The audio engine: pads, voices, the step sequencer and its clock.
+//
+// Threading model
+// ---------------
+// render() runs on the audio thread and owns the clock, so sequenced steps
+// land on the exact sample. Everything else may be called from the UI thread:
+//
+//  * Events that must happen in order (pad hits, play, stop) travel through a
+//    lock-free queue.
+//  * Settings and pattern data are plain atomics that both threads may read
+//    and write at any time.
+//
+// render() never allocates, locks or does I/O.
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+
+#include "core/config.h"
+#include "core/sample.h"
+#include "core/spsc_queue.h"
+
+namespace siu {
+
+struct Step {
+    uint8_t velocity = 0;  // 0 means no hit, otherwise 1..127
+    int8_t pitch = 0;      // semitones, -kMaxStepPitch..kMaxStepPitch
+
+    bool on() const { return velocity > 0; }
+};
+
+class Engine {
+public:
+    Engine();
+
+    // ---- Pads -------------------------------------------------------------
+    // The sample must stay alive for as long as the engine may play it.
+    void setPadSample(int pad, const Sample* sample);
+    const Sample* padSample(int pad) const;
+
+    void setPadGain(int pad, float gain);  // linear, 1 is unity
+    void setPadPan(int pad, float pan);    // -1 left .. 1 right
+    void setPadPitch(int pad, float semitones);
+    void setPadDecay(int pad, float decay);  // 1 plays the whole sample, lower values fade it sooner
+    void setPadChokeGroup(int pad, uint8_t group);
+    float padGain(int pad) const;
+    float padPan(int pad) const;
+    float padPitch(int pad) const;
+    float padDecay(int pad) const;
+    uint8_t padChokeGroup(int pad) const;
+
+    // ---- Pattern data -----------------------------------------------------
+    Step step(int pattern, int pad, int index) const;
+    void setStep(int pattern, int pad, int index, Step value);
+    void clearTrack(int pattern, int pad);
+    void clearPattern(int pattern);
+    bool trackHasSteps(int pattern, int pad) const;
+    bool patternHasSteps(int pattern) const;
+
+    // ---- Transport and settings (UI thread) ---------------------------------
+    void triggerPad(int pad, float velocity);  // velocity 0..1
+    void play();
+    void stop();
+    void togglePlay();
+    // Switches pattern. While playing, the change waits for the next bar line.
+    void requestPattern(int pattern);
+
+    void setTempo(float bpm);
+    float tempo() const;
+    void setSwing(float swing);
+    float swing() const;
+    void setRecording(bool on);  // while playing, pad hits are written into the pattern
+    bool recording() const;
+    void setMetronome(bool on);
+    bool metronome() const;
+    void setMasterGain(float gain);
+    float masterGain() const;
+
+    // ---- State published by the audio thread --------------------------------
+    bool playing() const;
+    int currentPattern() const;
+    int queuedPattern() const;                // -1 when no change is pending
+    int currentStep() const;                  // the step that fired last, -1 when stopped
+    float barPosition() const;                // 0..kNumSteps, moves smoothly while playing
+    uint32_t padTriggerCount(int pad) const;  // goes up by one for every voice started
+    float padTriggerVelocity(int pad) const;  // velocity of the latest trigger, 0..1
+    float peakLevel() const;                  // output peak of the latest block
+    int activeVoices() const;
+
+    // ---- Audio thread -------------------------------------------------------
+    // Fills `frames` frames of interleaved stereo float audio at kSampleRate.
+    void render(float* out, int frames);
+
+private:
+    struct Pad {
+        std::atomic<const Sample*> sample{nullptr};
+        std::atomic<float> gain{1.0f};
+        std::atomic<float> pan{0.0f};
+        std::atomic<float> pitch{0.0f};
+        std::atomic<float> decay{1.0f};
+        std::atomic<uint8_t> chokeGroup{0};
+        std::atomic<uint32_t> triggerCount{0};
+        std::atomic<float> triggerVelocity{0.0f};
+    };
+
+    struct Voice {
+        const Sample* sample = nullptr;
+        double position = 0.0;  // in source frames
+        double rate = 1.0;      // source frames per output frame
+        float gainLeft = 0.0f;
+        float gainRight = 0.0f;
+        float envelope = 1.0f;
+        float envelopeStep = 1.0f;  // multiplied in every frame
+        int release = -1;           // frames left of the fade-out, -1 while sounding
+        int pad = -1;
+        uint8_t chokeGroup = 0;
+        uint64_t startedAt = 0;
+        bool active = false;
+    };
+
+    enum class CommandType : uint8_t { PadOn, Play, Stop };
+    struct Command {
+        CommandType type = CommandType::PadOn;
+        uint8_t pad = 0;
+        float velocity = 0.0f;
+    };
+
+    static bool validPad(int pad) { return pad >= 0 && pad < kNumPads; }
+    static bool validCell(int pattern, int pad, int index) {
+        return pattern >= 0 && pattern < kNumPatterns && validPad(pad) && index >= 0 && index < kNumSteps;
+    }
+    static double stepTime(int index, double swing);
+
+    void handleCommands();
+    void startTransport();
+    void stopTransport();
+    void fireStep();
+    void recordHit(int pad, float velocity);
+    void startVoice(int pad, float velocity, int pitch);
+    void startClick(bool accent);
+    void mixVoices(float* out, int frames);
+    void mixClick(float* out, int frames);
+    void applyMaster(float* out, int frames);
+
+    // Shared with the UI thread
+    std::array<Pad, kNumPads> pads_;
+    std::array<std::atomic<uint16_t>, kNumPatterns * kNumPads * kNumSteps> cells_;
+    SpscQueue<Command, 256> commands_;
+
+    std::atomic<float> tempo_{kDefaultTempo};
+    std::atomic<float> swing_{0.5f};
+    std::atomic<float> masterGain_{0.8f};
+    std::atomic<bool> recording_{false};
+    std::atomic<bool> metronome_{false};
+    std::atomic<int> pattern_{0};
+    std::atomic<int> queuedPattern_{-1};
+
+    std::atomic<bool> playingFlag_{false};
+    std::atomic<int> currentStep_{-1};
+    std::atomic<float> barPosition_{0.0f};
+    std::atomic<float> peak_{0.0f};
+    std::atomic<int> activeVoices_{0};
+
+    // Audio thread only
+    std::array<Voice, kMaxVoices + kSpareVoices> voices_;
+    std::array<int, kNumPads> skipOnce_;  // step a pad must not retrigger on, set by live recording
+    bool playing_ = false;
+    double position_ = 0.0;  // position in the bar, in steps
+    int nextStep_ = 0;
+    uint64_t clock_ = 0;  // counts started voices, used to find the oldest one
+    float limiterEnvelope_ = 0.0f;
+    int clickFramesLeft_ = 0;
+    float clickPhase_ = 0.0f;
+    float clickFrequency_ = 0.0f;
+    float clickGain_ = 0.0f;
+};
+
+}  // namespace siu

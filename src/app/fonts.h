@@ -1,0 +1,10 @@
+// The two typefaces, linked into the program by cmake/EmbedBinary.cmake.
+// Both are licensed under the SIL Open Font License, see assets/fonts.
+#pragma once
+
+#include <cstddef>
+
+extern const unsigned char siu_font_label[];  // Quicksand Bold: labels
+extern const std::size_t siu_font_label_size;
+extern const unsigned char siu_font_number[];  // JetBrains Mono ExtraBold: numbers
+extern const std::size_t siu_font_number_size;

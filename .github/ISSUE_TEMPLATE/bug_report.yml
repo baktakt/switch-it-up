@@ -1,0 +1,72 @@
+name: Bug report
+description: Something does not work the way it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Please keep reports about the app itself. Questions about modifying consoles do not belong here.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start the app
+        2. Press ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Shown at the top right of the help panel (touch the ? in the top bar), or the commit you built.
+    validations:
+      required: true
+  - type: dropdown
+    id: device
+    attributes:
+      label: Where does it happen?
+      options:
+        - Switch (original model)
+        - Switch Lite
+        - Switch OLED
+        - Desktop build
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: How were you playing?
+      multiple: true
+      options:
+        - Handheld
+        - Tabletop with detached Joy-Cons
+        - Docked
+        - Not on a console
+  - type: dropdown
+    id: launch
+    attributes:
+      label: How was the Homebrew Menu started?
+      options:
+        - From a game with R held (full memory)
+        - From the Album (applet mode)
+        - Not on a console
+  - type: input
+    id: system
+    attributes:
+      label: System versions
+      description: Firmware and Atmosphère version, or the operating system for the desktop build.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Log file and anything else
+      description: Please attach /switch/switch-it-up/log.txt from the SD card (copy it right after the run with the problem). A photo or video, the project file, or the newest file from /atmosphere/crash_reports/ after a crash help too.

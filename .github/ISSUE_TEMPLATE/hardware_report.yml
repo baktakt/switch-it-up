@@ -1,0 +1,63 @@
+name: Hardware test report
+description: Tell us how the app behaves on your console, also when everything works
+labels: ["hardware report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports from real consoles are the most useful help right now. The checklist is explained in the [install guide](https://github.com/baktakt/switch-it-up/blob/main/docs/INSTALL.md#checklist-for-a-test-on-hardware). Tick what works, and describe what does not below.
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Shown at the top right of the help panel, or the commit you built.
+    validations:
+      required: true
+  - type: dropdown
+    id: device
+    attributes:
+      label: Console
+      options:
+        - Switch (original model)
+        - Switch Lite
+        - Switch OLED
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Firmware and Atmosphère version
+    validations:
+      required: true
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: What works
+      options:
+        - label: Starts from the Homebrew Menu opened over a game (R held)
+        - label: Starts from the Homebrew Menu opened from the Album
+        - label: Sound on the speakers and on headphones, without crackles
+        - label: Touch, with two pads at once and loud and soft hits
+        - label: Buttons play the pads, ZL reaches pads 9 to 16
+        - label: The demo beat plays in steady time
+        - label: Sequencer, painting steps by touch and with the buttons
+        - label: Recording with ZR, and undo
+        - label: Docked, picture and controller
+        - label: HOME button and sleep, the app comes back
+        - label: Exit, and the beat is still there on the next start
+        - label: My own WAV files show up on bank c
+  - type: textarea
+    id: latency
+    attributes:
+      label: How does the timing feel?
+      description: Is there a delay between touching a pad and hearing it? Does it differ between touch and buttons, or between handheld and docked?
+  - type: textarea
+    id: problems
+    attributes:
+      label: What did not work, and anything else you noticed
+  - type: textarea
+    id: log
+    attributes:
+      label: Log file
+      description: Please attach or paste /switch/switch-it-up/log.txt from the SD card. It shows how long the app took to start and how smoothly it drew.

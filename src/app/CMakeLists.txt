@@ -1,0 +1,49 @@
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SIU_SDL REQUIRED IMPORTED_TARGET sdl2 SDL2_ttf)
+find_package(Threads REQUIRED)
+
+include(${PROJECT_SOURCE_DIR}/cmake/EmbedBinary.cmake)
+siu_embed_binary(siu_fonts
+    ${PROJECT_SOURCE_DIR}/assets/fonts/Quicksand-Bold.ttf siu_font_label
+    ${PROJECT_SOURCE_DIR}/assets/fonts/JetBrainsMono-ExtraBold.ttf siu_font_number
+)
+
+if(NINTENDO_SWITCH)
+    set(SIU_PLATFORM_SOURCE ${PROJECT_SOURCE_DIR}/src/platform/platform_switch.cpp)
+else()
+    set(SIU_PLATFORM_SOURCE ${PROJECT_SOURCE_DIR}/src/platform/platform_desktop.cpp)
+endif()
+
+add_executable(switch-it-up
+    app.cpp
+    audio_output.cpp
+    canvas.cpp
+    help_overlay.cpp
+    input.cpp
+    main.cpp
+    pads_screen.cpp
+    sequencer_screen.cpp
+    sound_bank.cpp
+    top_bar.cpp
+    ${SIU_PLATFORM_SOURCE}
+)
+target_compile_definitions(switch-it-up PRIVATE SIU_VERSION="${PROJECT_VERSION}")
+target_link_libraries(switch-it-up PRIVATE siu_core siu_options siu_fonts PkgConfig::SIU_SDL Threads::Threads)
+set_target_properties(switch-it-up PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+
+if(NINTENDO_SWITCH)
+    if(SIU_NXLINK)
+        target_compile_definitions(switch-it-up PRIVATE SIU_NXLINK)
+    endif()
+    nx_generate_nacp(
+        OUTPUT switch-it-up.nacp
+        NAME "Switch It Up"
+        AUTHOR "baktakt and contributors"
+        VERSION "${PROJECT_VERSION}"
+    )
+    nx_create_nro(switch-it-up
+        OUTPUT ${CMAKE_BINARY_DIR}/switch-it-up.nro
+        NACP switch-it-up.nacp
+        ICON ${PROJECT_SOURCE_DIR}/assets/icon.jpg
+    )
+endif()

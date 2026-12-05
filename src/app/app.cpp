@@ -1,0 +1,688 @@
+#include "app/app.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+#include "app/widgets.h"
+#include "core/files.h"
+#include "core/log.h"
+#include "core/project.h"
+#include "platform/platform.h"
+
+#ifndef SIU_VERSION
+#define SIU_VERSION "dev"
+#endif
+
+namespace siu {
+namespace {
+
+constexpr double kMaxFrameTime = 0.05;
+constexpr double kSlowFrameTime = 0.025;  // a frame at 60 per second takes 0.0167
+constexpr double kExitHoldSeconds = 0.8;
+constexpr size_t kSampleMemoryFull = 128u * 1024 * 1024;
+constexpr size_t kSampleMemoryLimited = 24u * 1024 * 1024;
+
+float approach(float value, float target, float rate, double dt) {
+    const float amount = 1.0f - std::exp(-rate * static_cast<float>(dt));
+    return value + (target - value) * amount;
+}
+
+}  // namespace
+
+App::App()
+    : topBar_(new TopBar),
+      padsScreen_(new PadsScreen),
+      sequencerScreen_(new SequencerScreen),
+      helpOverlay_(new HelpOverlay) {}
+
+App::~App() {
+    delete topBar_;
+    delete padsScreen_;
+    delete sequencerScreen_;
+    delete helpOverlay_;
+}
+
+const char* App::version() const { return SIU_VERSION; }
+
+bool App::init(const AppOptions& options) {
+    options_ = options;
+    platform::init();
+
+    dataDir_ = options_.dataDir.empty() ? platform::dataDirectory() : options_.dataDir;
+    if (!dataDir_.empty() && dataDir_.back() != '/') dataDir_ += '/';
+    projectPath_ = dataDir_ + "project.siu";
+    const std::string samplesDir = dataDir_ + "samples";
+    const bool haveFolders = makeDirectories(samplesDir);
+
+    // On a console the log file is the only way to see what went wrong.
+    if (!options_.headless) logToFile(dataDir_ + "log.txt");
+    logLine("switch it up %s on %s%s", version(), platform::name(), platform::limitedMemory() ? ", applet mode" : "");
+    if (!haveFolders) logLine("cannot create %s", samplesDir.c_str());
+
+    Uint32 systems = SDL_INIT_VIDEO | SDL_INIT_TIMER;
+    if (!options_.headless) systems |= SDL_INIT_AUDIO;
+    if (SDL_Init(systems) != 0) {
+        logLine("SDL_Init failed: %s", SDL_GetError());
+        return false;
+    }
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");  // smooth edges when textures are scaled
+
+#ifdef __SWITCH__
+    window_ = SDL_CreateWindow("switch it up", 0, 0, static_cast<int>(theme::kScreenWidth),
+                               static_cast<int>(theme::kScreenHeight), 0);
+#else
+    window_ = SDL_CreateWindow("switch it up", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                               static_cast<int>(theme::kScreenWidth), static_cast<int>(theme::kScreenHeight),
+                               SDL_WINDOW_RESIZABLE);
+#endif
+    if (!window_) {
+        logLine("SDL_CreateWindow failed: %s", SDL_GetError());
+        return false;
+    }
+    renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    if (!renderer_) {
+        logLine("no accelerated renderer (%s), drawing in software", SDL_GetError());
+        renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_SOFTWARE);
+    }
+    if (!renderer_) {
+        logLine("SDL_CreateRenderer failed: %s", SDL_GetError());
+        return false;
+    }
+    SDL_RendererInfo rendererInfo;
+    int outputWidth = 0, outputHeight = 0;
+    if (SDL_GetRendererInfo(renderer_, &rendererInfo) == 0 &&
+        SDL_GetRendererOutputSize(renderer_, &outputWidth, &outputHeight) == 0) {
+        logLine("video: %s, renderer %s, %dx%d", SDL_GetCurrentVideoDriver(), rendererInfo.name, outputWidth,
+                outputHeight);
+    }
+    // The UI is laid out for the Switch screen. Anything else gets it scaled.
+    SDL_RenderSetLogicalSize(renderer_, static_cast<int>(theme::kScreenWidth), static_cast<int>(theme::kScreenHeight));
+
+    if (TTF_Init() != 0) {
+        logLine("TTF_Init failed: %s", TTF_GetError());
+        return false;
+    }
+    ttfReady_ = true;
+    if (!canvas_.init(renderer_)) {
+        logLine("canvas setup failed: %s", SDL_GetError());
+        return false;
+    }
+
+    const Uint64 beforeKits = SDL_GetPerformanceCounter();
+    sounds_.buildKits(engine_);
+    logLine("kits built in %.0f ms", static_cast<double>(SDL_GetPerformanceCounter() - beforeKits) * 1000.0 /
+                                         static_cast<double>(SDL_GetPerformanceFrequency()));
+
+    std::string projectError;
+    if (loadProject(engine_, projectPath_, &projectError)) {
+        logLine("project loaded from %s", projectPath_.c_str());
+    } else if (fileExists(projectPath_)) {
+        // Move the file aside, so the autosave does not write over something that could be repaired.
+        const std::string kept = projectPath_ + ".broken";
+        std::remove(kept.c_str());
+        std::rename(projectPath_.c_str(), kept.c_str());
+        logLine("project could not be read (%s), kept as %s", projectError.c_str(), kept.c_str());
+        toast("could not read your beat. it is kept as project.siu.broken", 6.0f);
+        loadDemoProject(engine_);
+    } else {
+        logLine("no project yet, starting with the demo beat");
+        loadDemoProject(engine_);
+    }
+    savedFingerprint_ = lastFingerprint_ = projectFingerprint();
+
+    if (options_.headless) {
+        // No sound card in this mode: frame() runs the engine by hand.
+    } else if (audio_.open(engine_)) {
+        const SDL_AudioSpec& spec = audio_.spec();
+        logLine("audio: %s, %d Hz, %d channels, %d frames per buffer", SDL_GetCurrentAudioDriver(), spec.freq,
+                static_cast<int>(spec.channels), static_cast<int>(spec.samples));
+    } else {
+        logLine("no audio device: %s", SDL_GetError());
+        toast("no audio device found", 4.0f);
+    }
+
+    sounds_.loadUserSamples(samplesDir, platform::limitedMemory() ? kSampleMemoryLimited : kSampleMemoryFull);
+
+    if (platform::limitedMemory() && ui.toastTime <= 0.0f) {
+        toast("applet mode: little memory. start from a game with r held for more", 6.0f);
+    }
+    running_ = true;
+    ready_ = true;
+    logLine("ready");
+    return true;
+}
+
+void App::shutdown() {
+    // Keep the beat: write anything that changed since the last save.
+    if (ready_ && !options_.headless && projectFingerprint() != savedFingerprint_) saveProject(false);
+    if (frames_ > 0) {
+        logLine("%ld frames, %ld took longer than %.0f ms, the longest %.0f ms", frames_, slowFrames_,
+                kSlowFrameTime * 1000.0, worstFrame_ * 1000.0);
+    }
+    logLine(ready_ ? "leaving" : "leaving: the app could not start");
+    ready_ = false;
+    running_ = false;
+    audio_.close();
+    canvas_.shutdown();
+    if (ttfReady_) TTF_Quit();
+    ttfReady_ = false;
+    if (renderer_) SDL_DestroyRenderer(renderer_);
+    if (window_) SDL_DestroyWindow(window_);
+    renderer_ = nullptr;
+    window_ = nullptr;
+    SDL_Quit();
+    platform::shutdown();
+}
+
+void App::run() {
+    if (!options_.screenshotDir.empty()) {
+        runTour();
+        return;
+    }
+
+    Uint64 last = SDL_GetPerformanceCounter();
+    const double frequency = static_cast<double>(SDL_GetPerformanceFrequency());
+    while (running_) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_QUIT) running_ = false;
+            platform::handleEvent(event);
+        }
+
+        const Uint64 now = SDL_GetPerformanceCounter();
+        double dt = static_cast<double>(now - last) / frequency;
+        last = now;
+        if (dt < 0.002) {
+            SDL_Delay(2);  // no vsync on this display: do not spin
+        }
+        // The first frames include start-up work and say nothing about how the app runs.
+        if (++frames_ > 30) {
+            if (dt > kSlowFrameTime) ++slowFrames_;
+            worstFrame_ = std::max(worstFrame_, dt);
+        }
+        dt = std::min(dt, kMaxFrameTime);
+
+        RawInput raw;
+        platform::readInput(raw);
+        input_.update(raw, dt);
+        frame(dt);
+    }
+}
+
+void App::frame(double dt) {
+    if (options_.headless) {
+        // No sound card in this mode: run the engine by hand so the sequencer moves.
+        static float scratch[2 * 1024];
+        int frames = static_cast<int>(dt * kSampleRate);
+        while (frames > 0) {
+            const int count = std::min(frames, 1024);
+            engine_.render(scratch, count);
+            frames -= count;
+        }
+    }
+    update(dt);
+    draw();
+    SDL_RenderPresent(renderer_);
+}
+
+// ---------------------------------------------------------------------------
+// Update
+// ---------------------------------------------------------------------------
+
+void App::update(double dt) {
+    ui.time += dt;
+    if (input_.quitRequested()) running_ = false;
+
+    const int arrived = sounds_.poll(engine_);
+    (void)arrived;
+    if (!sounds_.loading() && !samplesAnnounced_) {
+        samplesAnnounced_ = true;
+        logLine("%d of your samples loaded%s", sounds_.userSampleCount(),
+                sounds_.outOfMemory() ? ", then the memory for samples was full" : "");
+        if (sounds_.outOfMemory()) {
+            toast("memory full: some samples were skipped", 4.0f);
+        } else if (sounds_.userSampleCount() > 0) {
+            toast(std::to_string(sounds_.userSampleCount()) + " of your samples are on banks c and d", 3.5f);
+        }
+    }
+
+    ui.shift = input_.held(Button::ZL);
+    ui.erasing = input_.held(Button::ZL | Button::ZR);
+    ui.recordArmed = ui.recordLatch || (input_.held(Button::ZR) && !ui.shift);
+    for (PadVisual& pad : ui.pads) pad.pressed = false;
+
+    handleButtons(dt);
+    handleTouches(dt);
+
+    const bool recording = ui.recordArmed && engine_.playing();
+    if (recording && !wasRecording_) rememberForUndo();
+    wasRecording_ = recording;
+    engine_.setRecording(ui.recordArmed);
+
+    const bool playing = engine_.playing();
+    if (playing != playbackFlag_) {
+        playbackFlag_ = playing;
+        platform::setPlaybackActive(playing);
+    }
+
+    updateAnimations(dt);
+    updateAutosave(dt);
+}
+
+void App::handleButtons(double dt) {
+    // Holding plus and minus together leaves the app.
+    if (input_.held(Button::Plus | Button::Minus)) {
+        exitHold_ += dt;
+        if (exitHold_ >= kExitHoldSeconds) running_ = false;
+    } else {
+        exitHold_ = 0.0;
+    }
+
+    if (ui.helpOpen) {
+        if (input_.pressed(Button::A | Button::B | Button::Plus | Button::Minus)) ui.helpOpen = false;
+        return;
+    }
+
+    if (input_.pressed(Button::Plus)) {
+        if (ui.shift) {
+            saveProject(true);
+        } else {
+            togglePlay();
+        }
+    }
+    if (input_.pressed(Button::Minus)) {
+        if (ui.shift) {
+            undo();
+        } else {
+            setModule(ui.module == Module::Pads ? Module::Sequencer : Module::Pads);
+        }
+    }
+    if (input_.pressed(Button::L)) {
+        if (ui.shift) {
+            changePattern(-1);
+        } else {
+            setBank(ui.bank - 1);
+        }
+    }
+    if (input_.pressed(Button::R)) {
+        if (ui.shift) {
+            changePattern(1);
+        } else {
+            setBank(ui.bank + 1);
+        }
+    }
+    if (input_.pressed(Button::StickL)) {
+        if (ui.shift) {
+            toggleMetronome();
+        } else {
+            tapTempo();
+        }
+    }
+    if (input_.pressed(Button::StickR) && ui.shift) {
+        // Step through the useful swing amounts, then back to straight.
+        const int percent = static_cast<int>(std::lround(engine_.swing() * 100.0f));
+        const int next = percent >= 70 ? 50 : ((percent - 50) / 4 + 1) * 4 + 50;
+        engine_.setSwing(static_cast<float>(next) / 100.0f);
+        toast("swing " + std::to_string(next) + "%");
+    }
+}
+
+void App::handleTouches(double dt) {
+    for (Touch& touch : input_.touches()) {
+        if (!touch.began) continue;
+        touch.zone = Zone::None;
+        if (ui.helpOpen) {
+            helpOverlay_->claim(*this, touch);
+        } else if (!topBar_->claim(*this, touch)) {
+            if (ui.module == Module::Pads) {
+                padsScreen_->claim(*this, touch);
+            } else {
+                sequencerScreen_->claim(*this, touch);
+            }
+        }
+    }
+
+    topBar_->update(*this, dt);
+    if (ui.helpOpen) {
+        helpOverlay_->update(*this, dt);
+    } else if (ui.module == Module::Pads) {
+        padsScreen_->update(*this, dt);
+    } else {
+        sequencerScreen_->update(*this, dt);
+    }
+}
+
+void App::updateAnimations(double dt) {
+    MascotState& mascot = ui.mascot;
+
+    for (int pad = 0; pad < kNumPads; ++pad) {
+        PadVisual& visual = ui.pads[static_cast<size_t>(pad)];
+        const uint32_t triggers = engine_.padTriggerCount(pad);
+        if (triggers != visual.seenTriggers) {
+            visual.seenTriggers = triggers;
+            visual.flash = 0.45f + 0.55f * engine_.padTriggerVelocity(pad);
+
+            // The mascot feels the beat: kicks squash it, hats make it blink, snares make it shout.
+            const SoundTag tag = sounds_.pad(pad).tag;
+            if (tag == SoundTag::Kick) mascot.squash = 1.0f;
+            if (tag == SoundTag::Hat) mascot.blink = 0.09f;
+            if (tag == SoundTag::Snare || tag == SoundTag::Voice) mascot.mouth = 1.0f;
+            const int column = (pad % kPadsPerBank) % 4;
+            mascot.lookX = (static_cast<float>(column) - 1.5f) / 1.5f;
+            mascot.lookY = 0.7f;
+        }
+        visual.flash = approach(visual.flash, 0.0f, 9.0f, dt);
+        visual.press = approach(visual.press, visual.pressed ? 1.0f : 0.0f, 40.0f, dt);
+    }
+
+    mascot.squash = approach(mascot.squash, 0.0f, 10.0f, dt);
+    mascot.mouth = approach(mascot.mouth, 0.0f, 8.0f, dt);
+    mascot.lookX = approach(mascot.lookX, 0.0f, 1.2f, dt);
+    mascot.lookY = approach(mascot.lookY, 0.0f, 1.2f, dt);
+    mascot.blink = std::max(0.0f, mascot.blink - static_cast<float>(dt));
+    mascot.nextBlink -= static_cast<float>(dt);
+    if (mascot.nextBlink <= 0.0f) {
+        mascot.blink = 0.12f;
+        // An uneven rhythm looks more alive than a metronome.
+        mascot.nextBlink = 2.5f + 2.0f * static_cast<float>(0.5 + 0.5 * std::sin(ui.time * 12.9898));
+    }
+
+    ui.toastTime = std::max(0.0f, ui.toastTime - static_cast<float>(dt));
+}
+
+// A cheap hash of everything that gets saved. Tells us when there is something new to write.
+uint32_t App::projectFingerprint() const {
+    uint32_t hash = 2166136261u;
+    const auto add = [&hash](uint32_t value) {
+        hash ^= value;
+        hash *= 16777619u;
+    };
+    for (int pattern = 0; pattern < kNumPatterns; ++pattern) {
+        for (int pad = 0; pad < kNumPads; ++pad) {
+            for (int index = 0; index < kNumSteps; ++index) {
+                const Step step = engine_.step(pattern, pad, index);
+                add(static_cast<uint32_t>(step.velocity) |
+                    (static_cast<uint32_t>(static_cast<uint8_t>(step.pitch)) << 8));
+            }
+        }
+    }
+    add(static_cast<uint32_t>(std::lround(engine_.tempo() * 10.0f)));
+    add(static_cast<uint32_t>(std::lround(engine_.swing() * 100.0f)));
+    add(static_cast<uint32_t>(shownPattern()));
+    return hash;
+}
+
+// Saves quietly a few seconds after the last change, so a beat survives even
+// when the app is closed from the home menu.
+void App::updateAutosave(double dt) {
+    sinceAutosaveCheck_ += dt;
+    sinceEdit_ += dt;
+    if (sinceAutosaveCheck_ < 1.0) return;
+    sinceAutosaveCheck_ = 0.0;
+
+    const uint32_t fingerprint = projectFingerprint();
+    if (fingerprint != lastFingerprint_) {
+        lastFingerprint_ = fingerprint;
+        sinceEdit_ = 0.0;
+        return;
+    }
+    if (fingerprint == savedFingerprint_ || options_.headless) return;
+    const bool calm = input_.idleTime() > 2.0;
+    if (calm && ((!engine_.playing() && sinceEdit_ > 3.0) || sinceEdit_ > 20.0)) saveProject(false);
+}
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+
+int App::shownPattern() const {
+    const int queued = engine_.queuedPattern();
+    return queued >= 0 ? queued : engine_.currentPattern();
+}
+
+void App::hitPad(int pad, float velocity) {
+    if (pad < 0 || pad >= kNumPads) return;
+    selectPad(pad);
+    if (ui.erasing) {
+        const int pattern = engine_.currentPattern();
+        if (engine_.trackHasSteps(pattern, pad)) {
+            rememberForUndo();
+            engine_.clearTrack(pattern, pad);
+            toast("cleared " + sounds_.pad(pad).name);
+        }
+        return;
+    }
+    engine_.triggerPad(pad, velocity);
+}
+
+void App::selectPad(int pad) {
+    if (pad < 0 || pad >= kNumPads) return;
+    ui.selectedPad = pad;
+    ui.bank = pad / kPadsPerBank;
+}
+
+void App::setBank(int bank) {
+    bank = ((bank % kNumBanks) + kNumBanks) % kNumBanks;
+    ui.bank = bank;
+    ui.selectedPad = bank * kPadsPerBank + ui.selectedPad % kPadsPerBank;
+    toast(std::string("bank ") + static_cast<char>('a' + bank) + ": " + sounds_.bankName(bank), 1.4f);
+}
+
+void App::setModule(Module module) { ui.module = module; }
+
+void App::changeTempo(int delta) {
+    const int bpm = static_cast<int>(std::lround(engine_.tempo())) + delta;
+    engine_.setTempo(static_cast<float>(bpm));
+}
+
+void App::changeSwing(int deltaPercent) {
+    const int percent = static_cast<int>(std::lround(engine_.swing() * 100.0f)) + deltaPercent;
+    engine_.setSwing(static_cast<float>(percent) / 100.0f);
+}
+
+void App::changePattern(int delta) {
+    const int pattern = ((shownPattern() + delta) % kNumPatterns + kNumPatterns) % kNumPatterns;
+    engine_.requestPattern(pattern);
+}
+
+void App::togglePlay() { engine_.togglePlay(); }
+
+void App::toggleRecordLatch() {
+    ui.recordLatch = !ui.recordLatch;
+    if (ui.recordLatch && !engine_.playing()) toast("record is armed: press play and hit the pads", 2.6f);
+}
+
+void App::toggleMetronome() {
+    engine_.setMetronome(!engine_.metronome());
+    toast(engine_.metronome() ? "metronome on" : "metronome off", 1.4f);
+}
+
+void App::tapTempo() {
+    const double now = ui.time;
+    if (!taps_.empty() && now - taps_.back() > 2.0) taps_.clear();  // a pause starts a new count
+    taps_.push_back(now);
+    if (taps_.size() > 5) taps_.erase(taps_.begin());
+    if (taps_.size() < 2) {
+        toast("tap again to set the tempo", 1.4f);
+        return;
+    }
+    const double average = (taps_.back() - taps_.front()) / static_cast<double>(taps_.size() - 1);
+    if (average > 0.0) {
+        engine_.setTempo(static_cast<float>(std::lround(60.0 / average)));
+        toast(std::to_string(static_cast<int>(std::lround(engine_.tempo()))) + " bpm", 1.2f);
+    }
+}
+
+void App::saveProject(bool announce) {
+    const bool ok = makeDirectories(dataDir_.substr(0, dataDir_.size() - 1)) && siu::saveProject(engine_, projectPath_);
+    if (ok) savedFingerprint_ = lastFingerprint_ = projectFingerprint();
+    if (!ok) logLine("could not save %s", projectPath_.c_str());
+    if (announce) toast(ok ? "saved" : "could not save to the sd card", ok ? 1.4f : 3.5f);
+}
+
+void App::rememberForUndo() {
+    undo_.valid = true;
+    undo_.pattern = engine_.currentPattern();
+    for (int pad = 0; pad < kNumPads; ++pad) {
+        for (int index = 0; index < kNumSteps; ++index) {
+            undo_.steps[static_cast<size_t>(pad * kNumSteps + index)] = engine_.step(undo_.pattern, pad, index);
+        }
+    }
+}
+
+void App::undo() {
+    if (!undo_.valid) {
+        toast("nothing to undo", 1.4f);
+        return;
+    }
+    // Swap, so a second undo brings the change back.
+    for (int pad = 0; pad < kNumPads; ++pad) {
+        for (int index = 0; index < kNumSteps; ++index) {
+            Step& kept = undo_.steps[static_cast<size_t>(pad * kNumSteps + index)];
+            const Step current = engine_.step(undo_.pattern, pad, index);
+            engine_.setStep(undo_.pattern, pad, index, kept);
+            kept = current;
+        }
+    }
+    toast("undo: pattern " + std::to_string(undo_.pattern + 1), 1.4f);
+}
+
+void App::toast(const std::string& message, float seconds) {
+    ui.toastText = message;
+    ui.toastTime = seconds;
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+void App::draw() {
+    // The frame takes the colour of the module, the body sits inside it.
+    canvas_.clear(accent());
+    canvas_.roundRect({theme::kFrame, theme::kFrame, theme::kScreenWidth - 2.0f * theme::kFrame,
+                       theme::kScreenHeight - 2.0f * theme::kFrame},
+                      theme::kFrameRadius, theme::kPaper);
+
+    topBar_->draw(*this);
+    if (ui.module == Module::Pads) {
+        padsScreen_->draw(*this);
+    } else {
+        sequencerScreen_->draw(*this);
+    }
+    drawToast();
+    if (ui.helpOpen) helpOverlay_->draw(*this);
+}
+
+void App::drawToast() {
+    if (ui.toastTime <= 0.0f || ui.toastText.empty()) return;
+    const float alpha = std::min(1.0f, ui.toastTime / 0.25f);
+    const float width = canvas_.textWidth(Font::Label, theme::kTextBody, ui.toastText) + 56.0f;
+    const Rect pill = {(theme::kScreenWidth - width) * 0.5f, 624.0f, width, 52.0f};
+    canvas_.roundRect(pill, 26.0f, theme::kInk.withAlpha(static_cast<uint8_t>(alpha * 235.0f)));
+    canvas_.text(Font::Label, theme::kTextBody, ui.toastText, pill.centerX(), pill.centerY(),
+                 theme::kPaper.withAlpha(static_cast<uint8_t>(alpha * 255.0f)), AlignX::Center, AlignY::Middle);
+}
+
+// ---------------------------------------------------------------------------
+// Scripted tour: drives the app with made-up input and saves a picture of
+// every screen. Used to check the UI without a console and for the README.
+// ---------------------------------------------------------------------------
+
+void App::runTour() {
+    const double dt = 1.0 / 60.0;
+    const auto advance = [this, dt](int frames, const RawInput& raw) {
+        for (int i = 0; i < frames; ++i) {
+            input_.update(raw, dt);
+            frame(dt);
+        }
+    };
+    const auto shot = [this](const char* name) {
+        const std::string path = options_.screenshotDir + "/" + name + ".bmp";
+        if (!canvas_.saveScreenshot(path)) logLine("could not save %s", path.c_str());
+    };
+    const auto press = [&advance](uint32_t buttons, uint32_t alsoHeld = 0) {
+        RawInput raw;
+        raw.buttons = alsoHeld;
+        advance(1, raw);
+        raw.buttons = buttons | alsoHeld;
+        advance(2, raw);
+        raw.buttons = alsoHeld;
+        advance(1, raw);
+    };
+    const auto touchAt = [](float x, float y) {
+        RawInput raw;
+        raw.touchCount = 1;
+        raw.touches[0].id = 1;
+        raw.touches[0].x = x;
+        raw.touches[0].y = y;
+        return raw;
+    };
+
+    makeDirectories(options_.screenshotDir);
+    const RawInput idle;
+
+    advance(20, idle);
+    shot("01-pads");
+
+    press(Button::Plus);  // play
+    advance(41, idle);
+    const Rect snare = PadsScreen::padRect(4);
+    advance(4, touchAt(snare.centerX(), snare.centerY()));
+    shot("02-pads-playing");
+    advance(30, idle);
+
+    RawInput shift;
+    shift.buttons = Button::ZL;
+    advance(6, shift);
+    shot("03-pads-shift");
+    advance(2, idle);
+
+    press(Button::Minus);  // to the sequencer
+    advance(47, idle);
+    shot("04-sequencer-playing");
+
+    press(Button::Plus);  // stop
+    press(Button::Right);
+    press(Button::Right);
+    press(Button::Down);
+    advance(30, idle);
+    shot("05-sequencer");
+
+    press(Button::R, Button::ZL);  // next pattern
+    advance(30, idle);
+    shot("06-sequencer-pattern-2");
+    press(Button::L, Button::ZL);
+
+    press(Button::R);  // bank b
+    advance(120, idle);
+    shot("07-sequencer-bank-b");
+
+    press(Button::Minus);  // back to the pads
+    advance(10, idle);
+    press(Button::StickL, Button::ZL);  // metronome on: shows a toast
+    advance(20, idle);
+    shot("08-pads-bank-b");
+    press(Button::StickL, Button::ZL);
+
+    press(Button::R);  // bank c: nothing loaded
+    advance(150, idle);
+    shot("09-pads-empty-bank");
+    press(Button::L);
+    press(Button::L);
+
+    ui.helpOpen = true;
+    advance(160, idle);
+    shot("10-help");
+    ui.helpOpen = false;
+
+    ui.recordLatch = true;
+    press(Button::Plus);
+    advance(100, idle);
+    const Rect kick = PadsScreen::padRect(0);
+    advance(3, touchAt(kick.centerX() + 60.0f, kick.centerY()));
+    shot("11-pads-recording");
+    running_ = false;
+}
+
+}  // namespace siu

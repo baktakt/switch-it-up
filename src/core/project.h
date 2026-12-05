@@ -1,0 +1,27 @@
+// Saving and loading a project: tempo, swing and all pattern data.
+//
+// The file is plain text so it can be read, diffed and fixed by hand:
+//
+//     switch-it-up project 1
+//     tempo 96
+//     swing 0.56
+//     pattern 1
+//     step 1 1 1 120 0      <- pattern, pad, step, velocity, pitch (all counted from 1)
+#pragma once
+
+#include <string>
+
+#include "core/engine.h"
+
+namespace siu {
+
+std::string serializeProject(const Engine& engine);
+bool parseProject(Engine& engine, const std::string& text, std::string* error = nullptr);
+
+bool saveProject(const Engine& engine, const std::string& path, std::string* error = nullptr);
+bool loadProject(Engine& engine, const std::string& path, std::string* error = nullptr);
+
+// Fills an empty project with a short beat so a first press of play makes music.
+void loadDemoProject(Engine& engine);
+
+}  // namespace siu

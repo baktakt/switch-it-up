@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Roadmap
+    url: https://github.com/baktakt/switch-it-up/blob/main/docs/ROADMAP.md
+    about: What is planned and in which order.
+  - name: Install guide and troubleshooting
+    url: https://github.com/baktakt/switch-it-up/blob/main/docs/INSTALL.md
+    about: How to get the app on a console, and what to do when something goes wrong.

@@ -1,0 +1,185 @@
+// The app: owns the engine, the window and the UI state, runs the main loop
+// and offers the actions that buttons, touches and other inputs trigger.
+#pragma once
+
+#include <array>
+#include <string>
+#include <vector>
+
+#include <SDL.h>
+
+#include "app/audio_output.h"
+#include "app/canvas.h"
+#include "app/input.h"
+#include "app/sound_bank.h"
+#include "app/theme.h"
+#include "core/engine.h"
+
+namespace siu {
+
+// Who owns a touch. Chosen on the frame the finger lands.
+namespace Zone {
+enum : int {
+    None = 0,
+    Blocked,  // swallowed, for example by the dimmed area around the help panel
+    TabPads,
+    TabSequencer,
+    Play,
+    Record,
+    Tempo,
+    Swing,
+    Pattern,
+    Bank,
+    Help,
+    Mascot,
+    Pad,
+    StepCell,
+    TrackLabel,
+    PageSwitch,
+    HelpClose,
+    HelpExit,
+};
+}  // namespace Zone
+
+struct AppOptions {
+    bool headless = false;      // fixed time step and no audio device, for tests and screenshots
+    std::string screenshotDir;  // run the scripted tour and save a picture of every screen here
+    std::string dataDir;        // overrides the platform's data folder
+};
+
+// Animation state of one pad.
+struct PadVisual {
+    float flash = 0.0f;    // 1 right after a hit, fades to 0
+    bool pressed = false;  // a finger or button is holding it down
+    float press = 0.0f;    // follows `pressed` smoothly
+    uint32_t seenTriggers = 0;
+};
+
+// The little character in the corner. All values are 0 at rest.
+struct MascotState {
+    float squash = 0.0f;
+    float blink = 0.0f;  // seconds left with closed eyes
+    float mouth = 0.0f;
+    float lookX = 0.0f, lookY = 0.0f;
+    float nextBlink = 3.0f;
+};
+
+struct UiState {
+    Module module = Module::Pads;
+    int bank = 0;
+    int selectedPad = 0;  // 0..kNumPads-1: the track the cursor is on, the pad the step strip shows
+    int cursorStep = 0;
+    bool shift = false;        // ZL is held
+    bool erasing = false;      // ZL and ZR are held: hits clear a pad instead of playing it
+    bool recordLatch = false;  // record armed from the touch screen
+    bool recordArmed = false;  // latch or ZR
+    bool helpOpen = false;
+    double time = 0.0;  // seconds since the app started
+    std::array<PadVisual, kNumPads> pads;
+    MascotState mascot;
+    std::string toastText;
+    float toastTime = 0.0f;
+};
+
+class TopBar;
+class PadsScreen;
+class SequencerScreen;
+class HelpOverlay;
+
+class App {
+public:
+    App();
+    ~App();
+
+    bool init(const AppOptions& options);
+    void run();
+    void shutdown();
+
+    // ---- Actions ------------------------------------------------------------
+    // Every way of playing a pad ends up here: touch, buttons, keyboard and,
+    // later, motion. Velocity is 0..1.
+    void hitPad(int pad, float velocity);
+    void selectPad(int pad);
+    void setBank(int bank);
+    void setModule(Module module);
+    void changeTempo(int delta);
+    void changeSwing(int deltaPercent);
+    void changePattern(int delta);
+    void togglePlay();
+    void toggleRecordLatch();
+    void toggleMetronome();
+    void tapTempo();
+    void saveProject(bool announce);
+    void rememberForUndo();  // call before an edit that is hard to take back by hand
+    void undo();
+    void toast(const std::string& message, float seconds = 2.2f);
+    void quit() { running_ = false; }
+
+    // ---- Shared state ---------------------------------------------------------
+    Engine& engine() { return engine_; }
+    SoundBank& sounds() { return sounds_; }
+    Canvas& canvas() { return canvas_; }
+    Input& input() { return input_; }
+    UiState ui;
+
+    // The pattern shown on screen: a queued pattern counts once it is requested.
+    int shownPattern() const;
+    Color accent() const { return theme::moduleColor(ui.module); }
+    const char* version() const;
+
+private:
+    void frame(double dt);
+    void update(double dt);
+    void handleButtons(double dt);
+    void handleTouches(double dt);
+    void updateAnimations(double dt);
+    void updateAutosave(double dt);
+    void draw();
+    void drawToast();
+    void runTour();
+    uint32_t projectFingerprint() const;
+
+    AppOptions options_;
+    SDL_Window* window_ = nullptr;
+    SDL_Renderer* renderer_ = nullptr;
+    Engine engine_;
+    SoundBank sounds_;
+    AudioOutput audio_;
+    Canvas canvas_;
+    Input input_;
+
+    TopBar* topBar_ = nullptr;
+    PadsScreen* padsScreen_ = nullptr;
+    SequencerScreen* sequencerScreen_ = nullptr;
+    HelpOverlay* helpOverlay_ = nullptr;
+
+    bool running_ = false;
+    bool ready_ = false;  // init() finished: there is a project worth saving on the way out
+    bool ttfReady_ = false;
+    std::string dataDir_;
+    std::string projectPath_;
+
+    // Undo: one step back for the pattern that was changed last.
+    struct Snapshot {
+        bool valid = false;
+        int pattern = 0;
+        std::array<Step, kNumPads * kNumSteps> steps;
+    } undo_;
+
+    std::vector<double> taps_;  // times of recent tap tempo presses
+    double exitHold_ = 0.0;     // how long plus and minus have been held together
+    uint32_t savedFingerprint_ = 0;
+    double sinceEdit_ = 0.0;
+    double sinceAutosaveCheck_ = 0.0;
+    uint32_t lastFingerprint_ = 0;
+    bool playbackFlag_ = false;
+    bool wasRecording_ = false;
+    bool samplesAnnounced_ = false;
+
+    // Frame times for the log, to see how a console keeps up.
+    long frames_ = 0;
+    long slowFrames_ = 0;
+    double worstFrame_ = 0.0;
+};
+
+}  // namespace siu

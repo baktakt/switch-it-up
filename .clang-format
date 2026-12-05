@@ -1,0 +1,11 @@
+# Formatting for all C++ in this repository: `clang-format -i <files>`.
+# Written for clang-format 18. Other versions may differ in small details,
+# so only reformat the files you touch.
+BasedOnStyle: Google
+IndentWidth: 4
+ColumnLimit: 120
+AccessModifierOffset: -4
+DerivePointerAlignment: false
+PointerAlignment: Left
+IncludeBlocks: Preserve
+AllowShortCaseLabelsOnASingleLine: true

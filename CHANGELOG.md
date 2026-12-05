@@ -1,0 +1,28 @@
+# Changelog
+
+Notable changes to Switch It Up. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[semantic versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+The first playable slice. It will become 0.1.0 once it has been through a
+round of testing on real consoles.
+
+### Added
+
+- Audio engine with 16 voices at 48 kHz: pitch, volume, pan and decay per
+  pad, choke groups and a master limiter.
+- Pads screen: a 4x4 touch grid with velocity from the touch position, the
+  D-pad and face buttons as pads, four banks.
+- Step sequencer: 16 steps, 8 patterns, level and pitch per step, swing,
+  pattern changes on the bar line, steps painted by touch.
+- Live recording with quantise, erase by pad, one level of undo.
+- Two built-in kits with 32 sounds, synthesised when the app starts.
+- Loading of up to 32 WAV files from `/switch/switch-it-up/samples/`.
+- Tap tempo, metronome, autosave of the project to the SD card.
+- Help panel with all controls, and a mascot that follows the beat.
+- A log file in the app's folder that records how each run started and how
+  smoothly it drew, for bug reports from real consoles.
+- Desktop build for development, unit tests, a scripted screenshot tour and
+  CI that builds the `.nro`.
