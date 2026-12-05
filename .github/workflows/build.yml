@@ -1,0 +1,96 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: Desktop build and tests
+    runs-on: ubuntu-24.04
+    env:
+      CMAKE_GENERATOR: Ninja
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install SDL2
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build libsdl2-dev libsdl2-ttf-dev
+
+      - name: Build
+        run: |
+          cmake --preset desktop
+          cmake --build --preset desktop
+
+      - name: Unit tests
+        run: ctest --preset desktop
+
+      - name: Tour of the app without a display
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
+        run: |
+          ./build/desktop/switch-it-up --tour tour --data tour-data
+          test "$(ls tour/*.bmp | wc -l)" -eq 11
+
+      - name: Keep the pictures of the tour
+        uses: actions/upload-artifact@v7
+        with:
+          name: tour-pictures
+          path: tour/*.bmp
+          if-no-files-found: error
+          retention-days: 14
+
+  switch:
+    name: Switch build
+    runs-on: ubuntu-24.04
+    container: devkitpro/devkita64:latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build the .nro
+        run: |
+          cmake --preset switch
+          cmake --build --preset switch --parallel 4
+
+      - name: Keep the .nro
+        uses: actions/upload-artifact@v7
+        with:
+          name: switch-it-up-nro
+          path: build/switch/switch-it-up.nro
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [desktop, switch]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: switch-it-up-nro
+
+      - name: Create a draft release with the .nro
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # A zip with the folder layout of the SD card, for people who just want to copy it over.
+          mkdir -p sd/switch/switch-it-up
+          cp switch-it-up.nro sd/switch/switch-it-up/
+          (cd sd && zip -r "../switch-it-up-$TAG.zip" switch)
+          gh release create "$TAG" "switch-it-up-$TAG.zip" switch-it-up.nro \
+            --draft --verify-tag --generate-notes --title "Switch It Up $TAG"
