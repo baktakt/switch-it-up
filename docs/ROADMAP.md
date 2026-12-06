@@ -32,6 +32,8 @@ from people playing it.
 - [x] One project with autosave and undo
 - [x] Visual style, first version: module colours, pad animations, one mascot
 - [x] Desktop build, unit tests and CI that builds the `.nro`
+- [x] Drift, an ambient machine: a drone in a chosen key and scale, fireflies
+  that ring notes of the scale, a reverb, and notes to play on top
 
 ## Next: a complete first version
 
@@ -67,8 +69,12 @@ WAV, all in handheld mode.
 4. **Connect.** USB MIDI controllers and MIDI clock. Audio input over USB is
    uncertain on this platform and needs an experiment first.
 
+Ideas for drift: record notes from the pond into the sequencer, let the
+fireflies follow the tempo of the beat, a granular layer built from your own
+samples, and pads that play tones in the drone's scale.
+
 Not planned for now: online sharing, synthesiser engines beyond the drum
-synthesis, plugin formats.
+synthesis and drift, plugin formats.
 
 ## Motion play with detached Joy-Cons
 

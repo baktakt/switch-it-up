@@ -1,6 +1,7 @@
 // Unit tests for everything that runs without a window or a console: the
 // audio engine, the file formats and the input handling. No test framework
 // needed: build the `siu-tests` target and run it, or use `ctest`.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -10,6 +11,7 @@
 #include <vector>
 
 #include "app/input.h"
+#include "core/drift.h"
 #include "core/engine.h"
 #include "core/files.h"
 #include "core/kits.h"
@@ -704,6 +706,231 @@ void testProjectRoundTrip() {
     CHECK_EQ(second->step(1, 1, 1).pitch, 5);
 }
 
+// ---- Drift, the ambient machine ------------------------------------------------
+
+struct Levels {
+    float peak = 0.0f;
+    double rms = 0.0;
+    bool finite = true;
+};
+
+// Renders `seconds` of audio in blocks of 512 and measures it.
+Levels renderSeconds(Engine& engine, float seconds) {
+    Levels levels;
+    std::vector<float> out(512 * 2);
+    int frames = static_cast<int>(seconds * siu::kSampleRate);
+    double sum = 0.0;
+    long count = 0;
+    while (frames > 0) {
+        const int block = frames < 512 ? frames : 512;
+        engine.render(out.data(), block);
+        for (int i = 0; i < block * 2; ++i) {
+            const float v = out[static_cast<size_t>(i)];
+            levels.finite = levels.finite && std::isfinite(v);
+            levels.peak = std::max(levels.peak, std::fabs(v));
+            sum += static_cast<double>(v) * v;
+            ++count;
+        }
+        frames -= block;
+    }
+    levels.rms = count > 0 ? std::sqrt(sum / static_cast<double>(count)) : 0.0;
+    return levels;
+}
+
+void testDriftScales() {
+    using namespace siu::drift;
+    CHECK_EQ(rungCount(0), 15);  // major: two octaves and the top root
+    CHECK_EQ(rungCount(6), 11);  // a pentatonic scale has five notes
+    CHECK_EQ(droneRoot(0, 0), 48);
+    CHECK_EQ(rungNote(0, 0, 0, 0), 60);   // c major starts on middle c
+    CHECK_EQ(rungNote(0, 0, 0, 2), 64);   // e
+    CHECK_EQ(rungNote(0, 0, 0, 7), 72);   // the octave
+    CHECK_EQ(rungNote(0, 0, 0, 14), 84);  // the top root
+    CHECK_EQ(rungNote(9, 1, 0, 0), 69);   // a minor: a
+    CHECK_EQ(rungNote(9, 1, 0, 2), 72);   // c
+    CHECK_EQ(rungNote(9, 1, -1, 0), 57);
+    CHECK_EQ(rungNote(0, 0, 0, 99), 84);  // out of range rungs are clamped
+    CHECK_EQ(rungNote(0, 0, 0, -3), 60);
+
+    // Every rung of every scale is a note of that scale.
+    bool inScale = true;
+    for (int scaleIndex = 0; scaleIndex < kNumScales; ++scaleIndex) {
+        const Scale& s = scale(scaleIndex);
+        for (int key = 0; key < 12; ++key) {
+            for (int rung = 0; rung < rungCount(scaleIndex); ++rung) {
+                const int pitchClass = ((rungNote(key, scaleIndex, 0, rung) - key) % 12 + 12) % 12;
+                bool found = false;
+                for (int i = 0; i < s.count; ++i) found = found || s.semitones[i] == pitchClass;
+                inScale = inScale && found;
+            }
+        }
+    }
+    CHECK(inScale);
+    CHECK(std::strcmp(keyName(9), "a") == 0);
+    CHECK(std::strcmp(keyName(-1), "b") == 0);
+}
+
+void testDriftSettings() {
+    auto engine = std::make_unique<Engine>();
+    siu::Drift& drift = engine->drift();
+    CHECK(!drift.on());  // quiet until asked
+    drift.setFireflies(99);
+    CHECK_EQ(drift.fireflies(), siu::drift::kMaxFireflies);
+    drift.setOctave(-5);
+    CHECK_EQ(drift.octave(), siu::drift::kMinOctave);
+    drift.setKey(-1);
+    CHECK_EQ(drift.key(), 11);
+    drift.setKey(14);
+    CHECK_EQ(drift.key(), 2);
+    drift.setScale(siu::drift::kNumScales);
+    CHECK_EQ(drift.scale(), 0);
+    drift.setScale(-1);
+    CHECK_EQ(drift.scale(), siu::drift::kNumScales - 1);
+    drift.setHaze(-3);
+    CHECK_EQ(drift.haze(), 0);
+    drift.setLevel(42);
+    CHECK_EQ(drift.level(), siu::drift::kMaxLevel);
+
+    // Bad notes are ignored instead of reaching the audio thread
+    drift.playRung(-1, 1.0f);
+    drift.playRung(siu::drift::kMaxRungs, 1.0f);
+    drift.playRung(0, std::nanf(""));
+    const Levels levels = renderSeconds(*engine, 0.2f);
+    CHECK(levels.peak == 0.0f);
+}
+
+void testDriftDrone() {
+    auto engine = std::make_unique<Engine>();
+    siu::Drift& drift = engine->drift();
+    drift.setFireflies(0);
+    drift.setOn(true);
+    renderSeconds(*engine, 0.02f);
+    CHECK(drift.droneLevel() < 0.1f);  // fades in, does not jump in
+
+    const Levels rising = renderSeconds(*engine, 4.0f);
+    CHECK(rising.finite);
+    CHECK(drift.droneLevel() > 0.9f);
+    const Levels steady = renderSeconds(*engine, 1.0f);
+    CHECK(steady.finite);
+    CHECK(steady.rms > 0.02);
+    CHECK(steady.peak <= 0.92f + 1e-4f);  // the master limiter still holds
+
+    // A change of key or scale keeps it running and clean
+    drift.setKey(7);
+    drift.setScale(6);
+    drift.setTone(10);
+    drift.setMotion(10);
+    drift.setHaze(10);
+    const Levels moved = renderSeconds(*engine, 2.0f);
+    CHECK(moved.finite);
+    CHECK(moved.rms > 0.02);
+
+    // Off fades out, the haze rings out, then it is silent
+    drift.setOn(false);
+    renderSeconds(*engine, 20.0f);
+    const Levels after = renderSeconds(*engine, 0.5f);
+    CHECK(after.peak < 1e-4f);
+    CHECK(drift.droneLevel() < 1e-3f);
+}
+
+void testDriftFirefliesAndNotes() {
+    auto engine = std::make_unique<Engine>();
+    siu::Drift& drift = engine->drift();
+
+    // A note by hand rings with the drone off
+    drift.playRung(3, 1.0f);
+    const Levels bell = renderSeconds(*engine, 0.3f);
+    CHECK(bell.peak > 0.05f);
+    CHECK_EQ(drift.rungTriggerCount(3), 1);
+
+    // Fireflies only fly while the drone is on, and ring rungs of the ladder
+    renderSeconds(*engine, 2.0f);
+    CHECK(!drift.firefly(0).visible);
+    drift.setScale(6);  // pentatonic: 11 rungs
+    drift.setFireflies(6);
+    drift.setWander(10);
+    drift.setOn(true);
+    const Levels flying = renderSeconds(*engine, 40.0f);
+    CHECK(flying.finite);
+    CHECK(drift.firefly(0).visible);
+    CHECK(drift.firefly(5).visible);
+    uint32_t rang = 0, outside = 0;
+    for (int rung = 0; rung < siu::drift::kMaxRungs; ++rung) {
+        const uint32_t count = drift.rungTriggerCount(rung) - (rung == 3 ? 1 : 0);
+        rang += count;
+        if (rung >= siu::drift::rungCount(6)) outside += count;
+    }
+    CHECK(rang >= 20);  // six busy fireflies for 40 seconds
+    CHECK_EQ(outside, 0);
+    for (int i = 0; i < siu::drift::kMaxFireflies; ++i) {
+        const siu::Drift::FireflyView fly = drift.firefly(i);
+        CHECK(fly.x >= 0.0f && fly.x <= 1.0f && fly.y >= 0.0f && fly.y <= 1.0f);
+    }
+
+    // Fewer fireflies: the others fade away
+    drift.setFireflies(2);
+    renderSeconds(*engine, 4.0f);
+    CHECK(drift.firefly(1).visible);
+    CHECK(!drift.firefly(2).visible);
+}
+
+void testDriftPlaysUnderTheBeat() {
+    auto engine = std::make_unique<Engine>();
+    const Sample tone = makeTone(4800, 0.5f);
+    engine->setPadSample(0, &tone);
+    for (int index = 0; index < siu::kNumSteps; index += 4) engine->setStep(0, 0, index, hit(127));
+    engine->drift().setOn(true);
+    renderSeconds(*engine, 3.0f);
+    engine->play();
+    const uint32_t before = engine->padTriggerCount(0);
+    const Levels both = renderSeconds(*engine, 2.0f);
+    CHECK(both.finite);
+    CHECK(engine->padTriggerCount(0) - before >= 3);  // the sequencer keeps its beat: quarters at 96 bpm
+    CHECK(both.peak <= 0.92f + 1e-4f);
+    CHECK(engine->drift().droneLevel() > 0.9f);
+}
+
+void testDriftInProject() {
+    auto first = std::make_unique<Engine>();
+    siu::Drift& drift = first->drift();
+    drift.setOn(true);
+    drift.setKey(9);
+    drift.setScale(7);
+    drift.setOctave(-1);
+    drift.setLevel(3);
+    drift.setTone(8);
+    drift.setMotion(2);
+    drift.setFireflies(5);
+    drift.setWander(9);
+    drift.setSparkle(1);
+    drift.setHaze(10);
+
+    auto second = std::make_unique<Engine>();
+    std::string error;
+    CHECK(siu::parseProject(*second, siu::serializeProject(*first), &error));
+    const siu::Drift& loaded = second->drift();
+    CHECK(loaded.on());
+    CHECK_EQ(loaded.key(), 9);
+    CHECK_EQ(loaded.scale(), 7);
+    CHECK_EQ(loaded.octave(), -1);
+    CHECK_EQ(loaded.level(), 3);
+    CHECK_EQ(loaded.tone(), 8);
+    CHECK_EQ(loaded.motion(), 2);
+    CHECK_EQ(loaded.fireflies(), 5);
+    CHECK_EQ(loaded.wander(), 9);
+    CHECK_EQ(loaded.sparkle(), 1);
+    CHECK_EQ(loaded.haze(), 10);
+
+    // A project from before drift keeps the defaults, odd values are clamped
+    auto third = std::make_unique<Engine>();
+    CHECK(siu::parseProject(*third, "switch-it-up project 1\ntempo 100\n", &error));
+    CHECK(!third->drift().on());
+    CHECK(siu::parseProject(*third, "switch-it-up project 1\ndrift fireflies 77\ndrift octave -9\ndrift bogus 3\n",
+                            &error));
+    CHECK_EQ(third->drift().fireflies(), siu::drift::kMaxFireflies);
+    CHECK_EQ(third->drift().octave(), siu::drift::kMinOctave);
+}
+
 void testFiles() {
     const std::string root = tempDirectory();
     const std::string nested = root + "/a/b";
@@ -921,6 +1148,12 @@ const TestCase kTests[] = {
     {"metronome", testMetronome},
     {"odd numbers are ignored", testOddNumbersAreIgnored},
     {"project round trip", testProjectRoundTrip},
+    {"drift scales", testDriftScales},
+    {"drift settings", testDriftSettings},
+    {"drift drone", testDriftDrone},
+    {"drift fireflies and notes", testDriftFirefliesAndNotes},
+    {"drift plays under the beat", testDriftPlaysUnderTheBeat},
+    {"drift in a project", testDriftInProject},
     {"files", testFiles},
     {"log", testLog},
     {"input buttons and sticks", testInputButtons},

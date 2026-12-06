@@ -19,7 +19,7 @@ struct Line {
 
 const Line kEverywhere[] = {
     {"+", "play or stop"},
-    {"-", "pads or sequencer"},
+    {"-", "pads, sequencer or drift"},
     {"l  r", "bank a to d"},
     {"zl + l  r", "pattern 1 to 8"},
     {"zr", "hold to record your hits"},
@@ -40,6 +40,15 @@ const Line kPads[] = {
 const Line kSequencer[] = {
     {"d-pad", "move around the grid"},      {"a", "step on or off"},       {"x  y", "louder or softer"},
     {"zl + up  down", "pitch of the step"}, {"zl + y", "clear the track"}, {"zl + x", "clear the pattern"},
+};
+
+const Line kDrift[] = {
+    {"a", "drone on or off"},
+    {"d-pad", "pick a control"},
+    {"x  y", "more or less"},
+    {"b", "ring the root note"},
+    {"zl + d-pad", "notes 1 to 4 of the scale"},
+    {"zl + b  y  x  a", "notes 5 to 8"},
 };
 
 template <size_t Count>
@@ -92,13 +101,21 @@ void HelpOverlay::draw(App& app) {
     canvas.text(Font::Label, kTextSmall, "everywhere", left, captionY, app.accent());
     drawLines(canvas, kEverywhere, left, firstLineY, 204.0f);
 
-    canvas.text(Font::Label, kTextSmall, "on the pads", right, captionY, kTomato);
-    float y = drawLines(canvas, kPads, right, firstLineY, 160.0f);
-    canvas.text(Font::Label, kTextSmall, "touch: loud in the middle, soft at the edge", right, y, kInkSoft);
-    y += kLinePitch + 2.0f;
-    canvas.text(Font::Label, kTextSmall, "in the sequencer", right, y, kSky);
-    y = drawLines(canvas, kSequencer, right, y + 38.0f, 160.0f);
-    canvas.text(Font::Label, kTextSmall, "touch: swipe to paint, drag up or down for level", right, y, kInkSoft);
+    if (app.ui.module == Module::Drift) {
+        canvas.text(Font::Label, kTextSmall, "in drift", right, captionY, kPink);
+        float y = drawLines(canvas, kDrift, right, firstLineY, 200.0f);
+        canvas.text(Font::Label, kTextSmall, "touch the pond to play, slide to strum", right, y, kInkSoft);
+        y += kLinePitch;
+        canvas.text(Font::Label, kTextSmall, "the drone keeps playing on the other screens", right, y, kInkSoft);
+    } else {
+        canvas.text(Font::Label, kTextSmall, "on the pads", right, captionY, kTomato);
+        float y = drawLines(canvas, kPads, right, firstLineY, 160.0f);
+        canvas.text(Font::Label, kTextSmall, "touch: loud in the middle, soft at the edge", right, y, kInkSoft);
+        y += kLinePitch + 2.0f;
+        canvas.text(Font::Label, kTextSmall, "in the sequencer", right, y, kSky);
+        y = drawLines(canvas, kSequencer, right, y + 38.0f, 160.0f);
+        canvas.text(Font::Label, kTextSmall, "touch: swipe to paint, drag up or down for level", right, y, kInkSoft);
+    }
 
     drawChip(canvas, kExit, kPaper);
     canvas.text(Font::Label, kTextBody, "exit app", kExit.centerX(), kExit.centerY(), kInk, AlignX::Center);

@@ -18,6 +18,7 @@
 #include <cstdint>
 
 #include "core/config.h"
+#include "core/drift.h"
 #include "core/sample.h"
 #include "core/spsc_queue.h"
 
@@ -87,6 +88,11 @@ public:
     float padTriggerVelocity(int pad) const;  // velocity of the latest trigger, 0..1
     float peakLevel() const;                  // output peak of the latest block
     int activeVoices() const;
+
+    // ---- The ambient machine ------------------------------------------------
+    // Plays under the pads and the sequencer. See core/drift.h.
+    Drift& drift() { return drift_; }
+    const Drift& drift() const { return drift_; }
 
     // ---- Audio thread -------------------------------------------------------
     // Fills `frames` frames of interleaved stereo float audio at kSampleRate.
@@ -161,6 +167,8 @@ private:
     std::atomic<float> barPosition_{0.0f};
     std::atomic<float> peak_{0.0f};
     std::atomic<int> activeVoices_{0};
+
+    Drift drift_;
 
     // Audio thread only
     std::array<Voice, kMaxVoices + kSpareVoices> voices_;

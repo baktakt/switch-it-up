@@ -23,10 +23,15 @@ a few loud colours carry meaning. They are never decoration.
 | Mustard | `#F2B822` | Sampler (planned) | Hats and cymbals |
 | Mint | `#2FCF9A` | Sound (planned) | Percussion |
 | Violet | `#8B5CF6` | Effects and tape (planned) | Tones and bass |
-| Pink | `#FF7EB6` | | Voices |
+| Pink | `#FF7EB6` | Drift, the ambient machine | Voices |
 
 The frame around the screen takes the colour of the module you are in, so you
 always know where you are. A pad lights up in the colour of its sound.
+
+**The night pond.** Drift is the one screen with a dark surface: a pond in
+night blue (`#24223A`, lines `#3A3756`) where fireflies (`#FFE27A`) glow. It
+keeps the flat rules: the drone is drawn as stacked bands of the module
+colour, see-through, that breathe with the sound.
 
 **Type.** Labels are set in Quicksand Bold and always lowercase. Numbers are
 set in JetBrains Mono ExtraBold so they do not jump around when they change.

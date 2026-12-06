@@ -17,6 +17,21 @@ bool fail(std::string* error, const char* message) {
     return false;
 }
 
+// Settings out of range are clamped by the setters, unknown names are skipped.
+void applyDriftSetting(Drift& drift, const char* name, int value) {
+    if (std::strcmp(name, "on") == 0) drift.setOn(value != 0);
+    if (std::strcmp(name, "key") == 0) drift.setKey(value);
+    if (std::strcmp(name, "scale") == 0) drift.setScale(value);
+    if (std::strcmp(name, "octave") == 0) drift.setOctave(value);
+    if (std::strcmp(name, "level") == 0) drift.setLevel(value);
+    if (std::strcmp(name, "tone") == 0) drift.setTone(value);
+    if (std::strcmp(name, "motion") == 0) drift.setMotion(value);
+    if (std::strcmp(name, "fireflies") == 0) drift.setFireflies(value);
+    if (std::strcmp(name, "wander") == 0) drift.setWander(value);
+    if (std::strcmp(name, "sparkle") == 0) drift.setSparkle(value);
+    if (std::strcmp(name, "haze") == 0) drift.setHaze(value);
+}
+
 }  // namespace
 
 std::string serializeProject(const Engine& engine) {
@@ -25,6 +40,19 @@ std::string serializeProject(const Engine& engine) {
     out << "tempo " << engine.tempo() << '\n';
     out << "swing " << engine.swing() << '\n';
     out << "pattern " << (engine.currentPattern() + 1) << '\n';
+    const Drift& drift = engine.drift();
+    out << "# drift <setting> <value>: the ambient machine\n";
+    out << "drift on " << (drift.on() ? 1 : 0) << '\n';
+    out << "drift key " << drift.key() << '\n';
+    out << "drift scale " << drift.scale() << '\n';
+    out << "drift octave " << drift.octave() << '\n';
+    out << "drift level " << drift.level() << '\n';
+    out << "drift tone " << drift.tone() << '\n';
+    out << "drift motion " << drift.motion() << '\n';
+    out << "drift fireflies " << drift.fireflies() << '\n';
+    out << "drift wander " << drift.wander() << '\n';
+    out << "drift sparkle " << drift.sparkle() << '\n';
+    out << "drift haze " << drift.haze() << '\n';
     out << "# step <pattern> <pad> <step> <velocity 1-127> <pitch in semitones>\n";
     for (int pattern = 0; pattern < kNumPatterns; ++pattern) {
         for (int pad = 0; pad < kNumPads; ++pad) {
@@ -52,6 +80,8 @@ bool parseProject(Engine& engine, const std::string& text, std::string* error) {
         if (line.empty() || line[0] == '#') continue;
         float number = 0.0f;
         int pattern = 0, pad = 0, index = 0, velocity = 0, pitch = 0;
+        char name[16] = {};
+        int setting = 0;
         if (std::sscanf(line.c_str(), "tempo %f", &number) == 1) {
             engine.setTempo(number);
         } else if (std::sscanf(line.c_str(), "swing %f", &number) == 1) {
@@ -65,6 +95,8 @@ bool parseProject(Engine& engine, const std::string& text, std::string* error) {
             step.pitch = static_cast<int8_t>(pitch < -kMaxStepPitch ? -kMaxStepPitch
                                                                     : (pitch > kMaxStepPitch ? kMaxStepPitch : pitch));
             engine.setStep(pattern - 1, pad - 1, index - 1, step);  // out of range cells are ignored
+        } else if (std::sscanf(line.c_str(), "drift %15s %d", name, &setting) == 2) {
+            applyDriftSetting(engine.drift(), name, setting);
         }
         // Unknown lines are skipped so newer files still open in older builds.
     }
