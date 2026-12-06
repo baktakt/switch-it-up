@@ -10,7 +10,7 @@ using namespace theme;
 constexpr Rect kPanel = {120.0f, 44.0f, 1040.0f, 632.0f};
 constexpr Rect kExit = {160.0f, 598.0f, 200.0f, 60.0f};
 constexpr Rect kClose = {920.0f, 598.0f, 200.0f, 60.0f};
-constexpr float kLinePitch = 37.0f;
+constexpr float kLinePitch = 34.0f;
 
 struct Line {
     const char* keys;
@@ -29,12 +29,14 @@ const Line kEverywhere[] = {
     {"zl + right stick click", "more swing"},
     {"zl + plus", "save"},
     {"zl + minus", "undo"},
+    {"right stick click", "another sound for the pad"},
 };
 
 const Line kPads[] = {
     {"d-pad", "pads 1 to 4"},
     {"b  y  x  a", "pads 5 to 8"},
     {"zl", "hold for pads 9 to 16"},
+    {"hold a pad", "pick another sound for it"},
 };
 
 const Line kSequencer[] = {
@@ -54,7 +56,7 @@ const Line kDrift[] = {
 template <size_t Count>
 float drawLines(Canvas& canvas, const Line (&lines)[Count], float x, float y, float keyWidth) {
     for (const Line& line : lines) {
-        canvas.roundRect({x, y - 16.0f, keyWidth, 32.0f}, 10.0f, kPutty);
+        canvas.roundRect({x, y - 15.0f, keyWidth, 30.0f}, 10.0f, kPutty);
         canvas.text(Font::Label, kTextSmall, line.keys, x + keyWidth * 0.5f, y, kInk, AlignX::Center);
         canvas.text(Font::Label, kTextSmall, line.what, x + keyWidth + 14.0f, y, kInk);
         y += kLinePitch;

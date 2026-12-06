@@ -20,16 +20,33 @@ add_executable(switch-it-up
     canvas.cpp
     drift_screen.cpp
     help_overlay.cpp
+    http.cpp
     input.cpp
     main.cpp
     pads_screen.cpp
     sequencer_screen.cpp
     sound_bank.cpp
+    sound_browser.cpp
+    sound_library.cpp
     top_bar.cpp
     ${SIU_PLATFORM_SOURCE}
 )
 target_compile_definitions(switch-it-up PRIVATE SIU_VERSION="${PROJECT_VERSION}")
 target_link_libraries(switch-it-up PRIVATE siu_core siu_options siu_fonts PkgConfig::SIU_SDL Threads::Threads)
+
+# The sound browser downloads with libcurl. Without it the app still builds
+# and plays what is on the card.
+if(SIU_NETWORK)
+    pkg_check_modules(SIU_CURL IMPORTED_TARGET libcurl)
+    if(SIU_CURL_FOUND)
+        target_compile_definitions(switch-it-up PRIVATE SIU_HAVE_CURL)
+        target_link_libraries(switch-it-up PRIVATE PkgConfig::SIU_CURL)
+    elseif(NINTENDO_SWITCH)
+        message(FATAL_ERROR "libcurl not found: install switch-curl (dkp-pacman -S switch-curl) or pass -DSIU_NETWORK=OFF")
+    else()
+        message(WARNING "libcurl not found: building without the online sound library")
+    endif()
+endif()
 set_target_properties(switch-it-up PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
 if(NINTENDO_SWITCH)

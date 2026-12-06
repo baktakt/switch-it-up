@@ -49,6 +49,13 @@ void drawHint(Canvas& canvas, const char* hint, float cx, float cy) {
     }
 }
 
+// A bar along the bottom of a pad that fills while a finger rests on it.
+void drawHold(Canvas& canvas, const Rect& face, float progress) {
+    const Rect track = {face.x + 18.0f, face.bottom() - 13.0f, face.w - 36.0f, 6.0f};
+    canvas.roundRect(track, 3.0f, kPuttyDark);
+    canvas.roundRect({track.x, track.y, std::max(6.0f, track.w * progress), track.h}, 3.0f, kInk);
+}
+
 }  // namespace
 
 const char* buttonHint(int indexInBank, bool shift) {
@@ -95,8 +102,18 @@ void PadsScreen::update(App& app, double) {
         if (input.padKeysPressed() & bit) app.hitPad(first + i, 1.0f);
         if (input.padKeysHeld() & bit) ui.pads[static_cast<size_t>(first + i)].pressed = true;
     }
-    for (const Touch& touch : input.touches()) {
-        if (touch.zone == Zone::Pad && !touch.ended) ui.pads[static_cast<size_t>(touch.index)].pressed = true;
+    const bool recording = ui.recordArmed && app.engine().playing();
+    for (Touch& touch : input.touches()) {
+        if (touch.zone != Zone::Pad || touch.ended) continue;
+        ui.pads[static_cast<size_t>(touch.index)].pressed = true;
+
+        // A finger that rests on a pad opens the sound browser for it. Sliding off calls it off.
+        const Rect area = padRect(touch.index % kPadsPerBank);
+        if (!area.inset(-kGap).contains(touch.x, touch.y)) touch.dragged = true;
+        if (touch.dragged || ui.erasing || recording || touch.age < kHoldToBrowse) continue;
+        touch.zone = Zone::Blocked;  // this finger has done its job
+        app.openSoundBrowser(touch.index);
+        break;
     }
 }
 
@@ -124,6 +141,14 @@ void PadsScreen::draw(App& app) {
         canvas.roundRect({x, 117.0f - height * 0.5f, lightWidth, height}, height * 0.5f, color);
     }
 
+    // How far a resting finger is from opening the sound browser, per pad.
+    float hold[kPadsPerBank] = {};
+    for (const Touch& touch : app.input().touches()) {
+        if (touch.zone != Zone::Pad || touch.dragged || touch.ended || touch.index / kPadsPerBank != ui.bank) continue;
+        const double progress = (touch.age - kHoldShows) / (kHoldToBrowse - kHoldShows);
+        hold[touch.index % kPadsPerBank] = static_cast<float>(std::max(0.0, std::min(1.0, progress)));
+    }
+
     bool anyFilled = false;
     for (int i = 0; i < kPadsPerBank; ++i) {
         const int pad = first + i;
@@ -137,6 +162,7 @@ void PadsScreen::draw(App& app) {
             const Rect face = {area.x, area.y + kPadDepth, area.w, area.h - kPadDepth};
             canvas.roundRect(face, kPadRadius, kPaperDim);
             canvas.text(Font::Number, kNumberSmall, std::to_string(i + 1), face.x + 18.0f, face.y + 24.0f, kPuttyDark);
+            if (hold[i] > 0.0f) drawHold(canvas, face, hold[i]);
             continue;
         }
 
@@ -161,15 +187,18 @@ void PadsScreen::draw(App& app) {
         canvas.text(Font::Label, kTextPad, name, face.x + 18.0f, face.bottom() - 30.0f, kInk);
 
         if (const char* hint = buttonHint(i, ui.shift)) drawHint(canvas, hint, face.right() - 32.0f, face.y + 30.0f);
+        if (hold[i] > 0.0f) drawHold(canvas, face, hold[i]);
     }
 
     if (!anyFilled) {
         // A friendly word instead of sixteen dead pads.
         const float cx = kScreenWidth * 0.5f;
-        const Rect card = {cx - 330.0f, 330.0f, 660.0f, 150.0f};
+        const Rect card = {cx - 330.0f, 312.0f, 660.0f, 188.0f};
         canvas.outlineRoundRect(card, 26.0f, 3.0f, kInk, kPaper);
         canvas.text(Font::Label, kTextTitle, "no sounds here yet", cx, card.y + 48.0f, kInk, AlignX::Center);
-        canvas.text(Font::Label, kTextBody, "put wav files in /switch/switch-it-up/samples", cx, card.y + 100.0f,
+        canvas.text(Font::Label, kTextBody, "hold a pad to pick a sound for it", cx, card.y + 100.0f, kInkSoft,
+                    AlignX::Center);
+        canvas.text(Font::Label, kTextBody, "or put wav files in /switch/switch-it-up/samples", cx, card.y + 140.0f,
                     kInkSoft, AlignX::Center);
     }
 }

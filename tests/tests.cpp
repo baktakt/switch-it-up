@@ -2,19 +2,23 @@
 // audio engine, the file formats and the input handling. No test framework
 // needed: build the `siu-tests` target and run it, or use `ctest`.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "app/input.h"
+#include "app/sound_library.h"
 #include "core/drift.h"
 #include "core/engine.h"
 #include "core/files.h"
 #include "core/kits.h"
+#include "core/library.h"
 #include "core/log.h"
 #include "core/project.h"
 #include "core/spsc_queue.h"
@@ -989,6 +993,280 @@ void testFiles() {
     CHECK(!siu::loadProject(*loaded, nested + "/missing.siu"));
 }
 
+// ---------------------------------------------------------------------------
+// The sound library
+// ---------------------------------------------------------------------------
+
+void testLibraryIndex() {
+    using siu::LibrarySound;
+    const std::string text =
+        "switch-it-up sounds 1\n"
+        "# a comment, and a kind of line this version does not know:\n"
+        "pack\tdrums\t12\n"
+        "sound\tsounds/hats/Zap_01.wav\t100\t10\tnobody\tCC0-1.0\n"          // capital letter: skipped
+        "sound\tsounds/loops/long-one.wav\t2835364\t14767\tUwe Zahn (Arovane)\tCC0-1.0\n"
+        "sound\tsounds/kicks/808.wav\t53782\t560\tEKVelika\tCC0-1.0\ta field from the future\n"
+        "sound\tsounds/zebras/stripe.wav\t4000\t40\tsomeone\tCC-BY-4.0\r\n"  // windows line ending
+        "sound\tsounds/kicks/fat_kick-2.wav\t22336\t232\n"                     // no author, no license
+        "sound\tsounds/kicks/808.wav\t1\t1\ttwice\tCC0-1.0\n"                 // listed twice: first wins
+        "sound\t../../etc/passwd\t100\t10\tevil\tCC0-1.0\n"
+        "sound\tsounds/kicks/../../x.wav\t100\t10\tevil\tCC0-1.0\n"
+        "sound\tsounds/kicks/deep/er.wav\t100\t10\tevil\tCC0-1.0\n"
+        "sound\tsounds/kicks/big.wav\t999999999\t10\tgreedy\tCC0-1.0\n"       // over the size limit
+        "sound\tsounds/kicks/odd.wav\t-5\t10\tx\tCC0-1.0\n"
+        "sound\tsounds/kicks/odd2.wav\tmany\t10\tx\tCC0-1.0\n"
+        "sound\tsounds/kicks/short.wav\t100\n"
+        "sound\n"
+        "\n";
+    std::vector<LibrarySound> sounds;
+    std::string error;
+    CHECK(siu::parseLibraryIndex(text, sounds, &error));
+    CHECK_EQ(sounds.size(), 4);
+    if (sounds.size() == 4) {
+        CHECK(sounds[0].path == "sounds/loops/long-one.wav");
+        CHECK(sounds[0].category == "loops");
+        CHECK(sounds[0].name == "long one");
+        CHECK(sounds[0].author == "Uwe Zahn (Arovane)");
+        CHECK_EQ(sounds[0].bytes, 2835364);
+        CHECK_EQ(sounds[0].millis, 14767);
+        CHECK(sounds[1].name == "808");
+        CHECK(sounds[1].author == "EKVelika");
+        CHECK(sounds[1].license == "CC0-1.0");
+        CHECK_EQ(sounds[1].bytes, 53782);
+        CHECK(sounds[2].category == "zebras");
+        CHECK(sounds[2].license == "CC-BY-4.0");
+        CHECK(sounds[3].name == "fat kick 2");
+        CHECK(sounds[3].author.empty());
+        CHECK(sounds[3].license.empty());
+    }
+
+    // Folders come in the order of a drum kit, unknown ones after.
+    const std::vector<std::string> categories = siu::libraryCategories(sounds);
+    CHECK_EQ(categories.size(), 3);
+    if (categories.size() == 3) {
+        CHECK(categories[0] == "kicks");
+        CHECK(categories[1] == "loops");
+        CHECK(categories[2] == "zebras");
+    }
+    CHECK(siu::tagForCategory("kicks") == siu::SoundTag::Kick);
+    CHECK(siu::tagForCategory("hats") == siu::SoundTag::Hat);
+    CHECK(siu::tagForCategory("zebras") == siu::SoundTag::User);
+
+    // Anything that is not a list is refused, and leaves nothing behind.
+    CHECK(!siu::parseLibraryIndex("<html>404</html>", sounds, &error));
+    CHECK(sounds.empty());
+    CHECK(!error.empty());
+    CHECK(!siu::parseLibraryIndex("", sounds));
+    CHECK(siu::parseLibraryIndex("switch-it-up sounds 1", sounds));  // an empty library is fine
+    CHECK(sounds.empty());
+
+    // Only plain names below sounds/ may ever become a file name on the card.
+    CHECK(siu::isSafeLibraryPath("sounds/kicks/808.wav"));
+    CHECK(siu::isSafeLibraryPath("sounds/hi_hats/closed-01.wav"));
+    CHECK(!siu::isSafeLibraryPath("sounds/kicks/808.WAV"));
+    CHECK(!siu::isSafeLibraryPath("sounds/kicks/808.flac"));
+    CHECK(!siu::isSafeLibraryPath("sounds/kicks/.wav"));
+    CHECK(!siu::isSafeLibraryPath("sounds//808.wav"));
+    CHECK(!siu::isSafeLibraryPath("sounds/808.wav"));
+    CHECK(!siu::isSafeLibraryPath("sounds/kicks/a/b.wav"));
+    CHECK(!siu::isSafeLibraryPath("sounds/../x/y.wav"));
+    CHECK(!siu::isSafeLibraryPath("sounds/kicks/..wav"));
+    CHECK(!siu::isSafeLibraryPath("/sounds/kicks/808.wav"));
+    CHECK(!siu::isSafeLibraryPath("sdmc:/sounds/kicks/808.wav"));
+    CHECK(!siu::isSafeLibraryPath("sounds/kicks/8 08.wav"));
+    CHECK(!siu::isSafeLibraryPath("sounds/kicks/808.wav\n"));
+    CHECK(!siu::isSafeLibraryPath("sounds\\kicks\\808.wav"));
+    CHECK(!siu::isSafeLibraryPath(""));
+    CHECK(!siu::isSafeLibraryPath("sounds/kicks/" + std::string(200, 'a') + ".wav"));
+
+    CHECK(siu::isSafeCardName("Fat Kick 01.wav"));
+    CHECK(siu::isSafeCardName("snare.WAV"));
+    CHECK(!siu::isSafeCardName("../project.siu"));
+    CHECK(!siu::isSafeCardName("folder/kick.wav"));
+    CHECK(!siu::isSafeCardName("folder\\kick.wav"));
+    CHECK(!siu::isSafeCardName("sdmc:kick.wav"));
+    CHECK(!siu::isSafeCardName(".hidden.wav"));
+    CHECK(!siu::isSafeCardName("kick.txt"));
+    CHECK(!siu::isSafeCardName(".wav"));
+    CHECK(!siu::isSafeCardName(""));
+}
+
+void testPadSources() {
+    using siu::PadSourceKind;
+    siu::PadSources sources;
+    sources[0].kind = PadSourceKind::Library;
+    sources[0].path = "sounds/kicks/808.wav";
+    sources[17].kind = PadSourceKind::Kit;
+    sources[17].kit = 1;
+    sources[17].sound = 12;
+    sources[40].kind = PadSourceKind::Card;
+    sources[40].path = "My Fat Kick 01.wav";
+
+    const std::string text = siu::serializePadSources(sources);
+    siu::PadSources loaded;
+    loaded[3].kind = PadSourceKind::Kit;  // must not survive loading
+    CHECK(siu::parsePadSources(text, loaded));
+    for (int pad = 0; pad < siu::kNumPads; ++pad) CHECK(loaded[static_cast<size_t>(pad)] == sources[static_cast<size_t>(pad)]);
+    CHECK(loaded[40].path == "My Fat Kick 01.wav");
+
+    // Lines that make no sense are skipped, the rest still counts.
+    const std::string odd =
+        "switch-it-up pad sounds 1\r\n"
+        "pad 2 library sounds/snares/dub.wav\r\n"
+        "pad 3 library ../../secret.wav\n"
+        "pad 4 card ../project.siu\n"
+        "pad 5 kit 7 0\n"
+        "pad 6 kit 0 99\n"
+        "pad 0 kit 0 0\n"
+        "pad 65 kit 0 0\n"
+        "pad x kit 0 0\n"
+        "pad 7 teleport 1\n"
+        "pad 8 kit 1 3 and more\n"
+        "pad\n"
+        "volume 11\n";
+    CHECK(siu::parsePadSources(odd, loaded));
+    CHECK(loaded[1].kind == PadSourceKind::Library);
+    CHECK(loaded[1].path == "sounds/snares/dub.wav");
+    CHECK(loaded[7].kind == PadSourceKind::Kit);
+    CHECK_EQ(loaded[7].kit, 1);
+    CHECK_EQ(loaded[7].sound, 3);
+    int chosen = 0;
+    for (const siu::PadSource& source : loaded) chosen += source.kind != PadSourceKind::Default ? 1 : 0;
+    CHECK_EQ(chosen, 2);
+
+    CHECK(!siu::parsePadSources("switch-it-up project 1\n", loaded));
+    CHECK(!siu::parsePadSources("", loaded));
+    CHECK(loaded[1].kind == PadSourceKind::Default);  // a file that is refused leaves no choices behind
+}
+
+// Waits until the library worker has answered, at most ten seconds.
+std::vector<siu::SoundLibrary::Result> waitForResults(siu::SoundLibrary& library, size_t count) {
+    std::vector<siu::SoundLibrary::Result> results;
+    for (int i = 0; i < 2000 && results.size() < count; ++i) {
+        for (siu::SoundLibrary::Result& result : library.poll()) results.push_back(std::move(result));
+        if (results.size() < count) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return results;
+}
+
+void testSoundLibraryOffline() {
+    using siu::PadSource;
+    using siu::PadSourceKind;
+    const std::string root = tempDirectory() + "/library-test/";
+    CHECK(siu::makeDirectories(root + "library/sounds/kicks"));
+    CHECK(siu::makeDirectories(root + "samples"));
+
+    std::vector<float> audio(480, 0.25f);
+    CHECK(siu::saveWav16(root + "library/sounds/kicks/deep-one.wav", audio.data(), 480, 1, 48000));
+    CHECK(siu::saveWav16(root + "library/sounds/kicks/changed.wav", audio.data(), 240, 1, 48000));
+    CHECK(siu::saveWav16(root + "samples/My Snare_01.wav", audio.data(), 240, 2, 44100));
+    const std::string notAudio(100, 'x');
+    CHECK(siu::writeTextFile(root + "library/sounds/kicks/broken.wav", notAudio));
+    // The list from the last time the console was online. 44 bytes of header and two per frame.
+    CHECK(siu::writeTextFile(root + "library/index.txt",
+                             "switch-it-up sounds 1\n"
+                             "sound\tsounds/kicks/deep-one.wav\t1004\t10\tme\tCC0-1.0\n"
+                             "sound\tsounds/kicks/changed.wav\t9999\t10\tme\tCC0-1.0\n"
+                             "sound\tsounds/kicks/broken.wav\t100\t10\tme\tCC0-1.0\n"
+                             "sound\tsounds/hats/far-away.wav\t5000\t50\tyou\tCC-BY-4.0\n"));
+
+    siu::SoundLibrary library;
+    CHECK(library.indexState() == siu::IndexState::None);
+    library.start(root, false);
+    CHECK(!library.networkEnabled());
+    CHECK(library.indexState() == siu::IndexState::Cached);
+    CHECK_EQ(library.sounds().size(), 4);
+    library.refreshIndex();  // no network: the old list stays
+    CHECK(library.indexState() == siu::IndexState::Cached);
+    CHECK(library.find("sounds/hats/far-away.wav") != nullptr);
+    CHECK(library.find("sounds/hats/nope.wav") == nullptr);
+    CHECK(library.downloaded("sounds/kicks/deep-one.wav", 1004));
+    CHECK(!library.downloaded("sounds/kicks/changed.wav", 9999));  // the list promises another size
+    CHECK(!library.downloaded("sounds/hats/far-away.wav", 5000));
+
+    const auto librarySound = [](const char* path) {
+        PadSource source;
+        source.kind = PadSourceKind::Library;
+        source.path = path;
+        return source;
+    };
+    PadSource card;
+    card.kind = PadSourceKind::Card;
+    card.path = "My Snare_01.wav";
+    PadSource escape = card;
+    escape.path = "../library/index.txt";
+
+    const int onCard = library.request(3, librarySound("sounds/kicks/deep-one.wav"), true);
+    const int older = library.request(4, librarySound("sounds/kicks/changed.wav"), true);
+    const int missing = library.request(5, librarySound("sounds/hats/far-away.wav"), true);
+    const int broken = library.request(6, librarySound("sounds/kicks/broken.wav"), false);
+    const int unsafe = library.request(7, librarySound("sounds/../../outside.wav"), false);
+    const int fromCard = library.request(8, card, false);
+    const int escaping = library.request(9, escape, false);
+    const int nothing = library.request(10, PadSource{}, false);
+
+    const std::vector<siu::SoundLibrary::Result> results = waitForResults(library, 8);
+    CHECK_EQ(results.size(), 8);
+    CHECK(!library.busy());
+    const auto find = [&results](int ticket) -> const siu::SoundLibrary::Result* {
+        for (const siu::SoundLibrary::Result& result : results) {
+            if (result.ticket == ticket) return &result;
+        }
+        return nullptr;
+    };
+    const siu::SoundLibrary::Result* result = find(onCard);
+    CHECK(result && result->sample && result->pad == 3);
+    if (result && result->sample) {
+        CHECK(result->sample->name == "deep one");
+        CHECK_EQ(result->sample->frames(), 480);
+        CHECK(result->source == librarySound("sounds/kicks/deep-one.wav"));
+    }
+    // Offline, an older copy on the card is better than nothing.
+    result = find(older);
+    CHECK(result && result->sample);
+    if (result && result->sample) CHECK_EQ(result->sample->frames(), 240);
+    result = find(missing);
+    CHECK(result && !result->sample && result->error == "not downloaded yet");
+    result = find(broken);
+    CHECK(result && !result->sample && !result->error.empty());
+    result = find(unsafe);
+    CHECK(result && !result->sample && result->error == "bad file name");
+    result = find(fromCard);
+    CHECK(result && result->sample);
+    if (result && result->sample) {
+        CHECK(result->sample->name == "my snare 01");
+        CHECK_EQ(result->sample->channels, 2);
+        CHECK_EQ(result->sample->rate, 44100);
+    }
+    result = find(escaping);
+    CHECK(result && !result->sample && result->error == "bad file name");
+    result = find(nothing);
+    CHECK(result && !result->sample);
+
+    // A list handed over directly, as the tour does.
+    library.useIndex("switch-it-up sounds 1\nsound\tsounds/toms/lo.wav\t500\t5\tx\tCC0-1.0\n", siu::IndexState::Fresh);
+    CHECK(library.indexState() == siu::IndexState::Fresh);
+    CHECK_EQ(library.sounds().size(), 1);
+
+    // A library that was never started answers instead of hanging.
+    siu::SoundLibrary idle;
+    idle.refreshIndex();
+    const int ticket = idle.request(0, librarySound("sounds/kicks/deep-one.wav"), false);
+    const std::vector<siu::SoundLibrary::Result> answers = waitForResults(idle, 1);
+    CHECK_EQ(answers.size(), 1);
+    if (answers.size() == 1) CHECK(answers[0].ticket == ticket && !answers[0].sample && !answers[0].error.empty());
+
+    // sound-source.txt picks another library. Anything that is not a web address is ignored.
+    CHECK(siu::writeTextFile(root + "sound-source.txt", "  https://example.org/my-sounds/raw/main  \n"));
+    siu::SoundLibrary fork;
+    fork.start(root, false);
+    CHECK(fork.source() == "https://example.org/my-sounds/raw/main/");
+    CHECK(siu::writeTextFile(root + "sound-source.txt", "file:///etc/passwd\n"));
+    siu::SoundLibrary odd;
+    odd.start(root, false);
+    CHECK(odd.source() == siu::kDefaultSoundSource);
+}
+
 void testInputButtons() {
     siu::Input input;
     siu::RawInput raw;
@@ -1155,6 +1433,9 @@ const TestCase kTests[] = {
     {"drift plays under the beat", testDriftPlaysUnderTheBeat},
     {"drift in a project", testDriftInProject},
     {"files", testFiles},
+    {"sound library list", testLibraryIndex},
+    {"pad sounds file", testPadSources},
+    {"sound library without a network", testSoundLibraryOffline},
     {"log", testLog},
     {"input buttons and sticks", testInputButtons},
     {"input touches", testInputTouches},
