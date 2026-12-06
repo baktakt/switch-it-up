@@ -19,7 +19,7 @@ struct Line {
 
 const Line kEverywhere[] = {
     {"+", "play or stop"},
-    {"-", "pads, sequencer or drift"},
+    {"-", "next screen"},
     {"l  r", "bank a to d"},
     {"zl + l  r", "pattern 1 to 8"},
     {"zr", "hold to record your hits"},
@@ -50,6 +50,14 @@ const Line kDrift[] = {
     {"b", "ring the root note"},
     {"zl + d-pad", "notes 1 to 4 of the scale"},
     {"zl + b  y  x  a", "notes 5 to 8"},
+};
+
+const Line kMixer[] = {
+    {"d-pad left  right", "pick a fader"},
+    {"d-pad up  down", "louder or softer"},
+    {"x  y", "louder or softer"},
+    {"a", "play the pad"},
+    {"a on drift or click", "turn it on or off"},
 };
 
 template <size_t Count>
@@ -102,7 +110,15 @@ void HelpOverlay::draw(App& app) {
     canvas.text(Font::Label, kTextSmall, "everywhere", left, captionY, app.accent());
     drawLines(canvas, kEverywhere, left, firstLineY, 204.0f);
 
-    if (app.ui.module == Module::Drift) {
+    if (app.ui.module == Module::Mixer) {
+        canvas.text(Font::Label, kTextSmall, "in the mixer", right, captionY, kMint);
+        float y = drawLines(canvas, kMixer, right, firstLineY, 210.0f);
+        canvas.text(Font::Label, kTextSmall, "touch: drag a fader, tap a name to hear it", right, y, kInkSoft);
+        y += kLinePitch;
+        canvas.text(Font::Label, kTextSmall, "8 plays a sound as it is, 0 is silent", right, y, kInkSoft);
+        y += kLinePitch;
+        canvas.text(Font::Label, kTextSmall, "l  r shows the pads of another bank", right, y, kInkSoft);
+    } else if (app.ui.module == Module::Drift) {
         canvas.text(Font::Label, kTextSmall, "in drift", right, captionY, kPink);
         float y = drawLines(canvas, kDrift, right, firstLineY, 200.0f);
         canvas.text(Font::Label, kTextSmall, "touch the pond to play, slide to strum", right, y, kInkSoft);

@@ -8,7 +8,7 @@ ones below it.
 +------------------+   +----------------------------------+   +------------------+
 | Switch: libnx    |   | Input    presses, repeats, touch |   | Engine           |
 | pad and touch    |-->| App      state and actions       |-->|  pads, voices,   |
-| Desktop: keys,   |   | screens  top bar, pads, steps    |   |  sequencer clock |
+| Desktop: keys,   |   | screens  pads, steps, drift, mix |   |  sequencer clock |
 | mouse, gamepad   |   | Canvas   one texture, one batch  |   | kits, wav, files |
 +------------------+   +----------------------------------+   +------------------+
    fills RawInput          sends commands, reads state           render() runs on
@@ -89,6 +89,23 @@ instead of stopping dead, which would click.
 Each voice reads its sample with linear interpolation, so pitch is just a
 playback rate. The sum of all voices goes through a limiter that reacts at
 once and recovers over roughly 140 ms.
+
+## The mixer
+
+Every pad has a fader, and four group faders (`Bus` in `core/engine.h`) sit
+on top: drums (all voices), drift (the ambient machine), click (the
+metronome) and main. A fader is a whole number from 0 to 10, stored as an
+atomic, and `mixGain` turns it into a gain on a square curve: 8 plays a
+sound as it is, 4 is about -12 dB, 10 about +4 dB, 0 is silent. The main
+fader at 8 is a gain of 0.8, which leaves room before the limiter.
+
+`Engine::render` mixes each bus in chunks of up to 256 frames into a scratch
+buffer of its own, then adds it to the output through the bus fader, so
+nothing allocates. Faders never jump: each voice and each bus glides towards
+its new gain over about 10 ms, frame by frame, so pulling a fader while a
+sound plays does not click (the test `fader glides` checks this). After its
+fader every bus publishes its peak, which the meters on the mixer screen
+show.
 
 ## Drift, the ambient machine
 
@@ -190,8 +207,8 @@ screens:
 
 ## Files
 
-**Projects** are plain text (`core/project.h`), one line per step and one per
-drift setting, so they can be read, compared and repaired by hand. Saving writes a temporary file first
+**Projects** are plain text (`core/project.h`), one line per step, one per
+drift setting and one per mixer fader (pads only when they are not at 8), so they can be read, compared and repaired by hand. Saving writes a temporary file first
 and replaces the old file only when the new one is complete, so a full card
 never leaves half a project behind. If the app is cut off between those two
 steps, the next start finishes the job.

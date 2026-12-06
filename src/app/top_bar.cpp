@@ -14,15 +14,16 @@ constexpr float kHeight = kChipHeight;
 constexpr float kRadius = 20.0f;
 constexpr float kLine = 3.0f;
 
-constexpr Rect kTabPads = {28.0f, kTop, 94.0f, kHeight};
-constexpr Rect kTabSequencer = {128.0f, kTop, 80.0f, kHeight};
-constexpr Rect kTabDrift = {214.0f, kTop, 90.0f, kHeight};
-constexpr Rect kPlay = {318.0f, kTop, 72.0f, kHeight};
-constexpr Rect kRecord = {396.0f, kTop, 72.0f, kHeight};
-constexpr Rect kTempo = {482.0f, kTop, 142.0f, kHeight};
-constexpr Rect kSwing = {630.0f, kTop, 142.0f, kHeight};
-constexpr Rect kPattern = {778.0f, kTop, 142.0f, kHeight};
-constexpr Rect kBank = {926.0f, kTop, 142.0f, kHeight};
+constexpr Rect kTabPads = {28.0f, kTop, 86.0f, kHeight};
+constexpr Rect kTabSequencer = {120.0f, kTop, 72.0f, kHeight};
+constexpr Rect kTabDrift = {198.0f, kTop, 82.0f, kHeight};
+constexpr Rect kTabMixer = {286.0f, kTop, 72.0f, kHeight};
+constexpr Rect kPlay = {370.0f, kTop, 68.0f, kHeight};
+constexpr Rect kRecord = {444.0f, kTop, 68.0f, kHeight};
+constexpr Rect kTempo = {524.0f, kTop, 134.0f, kHeight};
+constexpr Rect kSwing = {664.0f, kTop, 134.0f, kHeight};
+constexpr Rect kPattern = {804.0f, kTop, 134.0f, kHeight};
+constexpr Rect kBank = {944.0f, kTop, 124.0f, kHeight};
 constexpr Rect kHelp = {1080.0f, kTop, 68.0f, kHeight};
 constexpr Rect kMascot = {1160.0f, 18.0f, 92.0f, 84.0f};
 
@@ -80,6 +81,9 @@ bool TopBar::claim(App& app, Touch& touch) {
     } else if (hit(kTabDrift, touch)) {
         touch.zone = Zone::TabDrift;
         app.setModule(Module::Drift);
+    } else if (hit(kTabMixer, touch)) {
+        touch.zone = Zone::TabMixer;
+        app.setModule(Module::Mixer);
     } else if (hit(kPlay, touch)) {
         touch.zone = Zone::Play;
         app.togglePlay();
@@ -142,6 +146,7 @@ void TopBar::draw(App& app) {
     drawTab(canvas, kTabPads, "pads", ui.module == Module::Pads, kTomato);
     drawTab(canvas, kTabSequencer, "seq", ui.module == Module::Sequencer, kSky);
     drawTab(canvas, kTabDrift, "drift", ui.module == Module::Drift, kPink);
+    drawTab(canvas, kTabMixer, "mix", ui.module == Module::Mixer, kMint);
     // A small dot on the tab tells that the drone plays while you are elsewhere.
     if (engine.drift().on() && ui.module != Module::Drift) {
         canvas.circle(kTabDrift.right() - 14.0f, kTabDrift.y + 14.0f, 6.0f, kPink);
