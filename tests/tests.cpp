@@ -15,6 +15,7 @@
 #include "app/input.h"
 #include "app/pet_sprites.h"
 #include "app/sound_library.h"
+#include "core/audio_health.h"
 #include "core/drift.h"
 #include "core/engine.h"
 #include "core/files.h"
@@ -305,15 +306,171 @@ void testSettings() {
     CHECK(!siu::parseSettings(settings, ""));
     CHECK(settings.pet == Pet::Unset);
 
+    // The sound buffer a device needed: kept next to the mascot, and only sizes the app would pick itself.
+    CHECK(settings.audioBuffer == 0);
+    CHECK(siu::serializeSettings(settings).find("audio-buffer") == std::string::npos);
+    for (int frames : {256, 512, 1024, 2048, 4096}) {
+        settings.pet = Pet::Cat;
+        settings.audioBuffer = frames;
+        siu::Settings read;
+        CHECK(siu::parseSettings(read, siu::serializeSettings(settings)));
+        CHECK_EQ(read.audioBuffer, frames);
+        CHECK(read.pet == Pet::Cat);
+    }
+    for (const char* odd : {"0", "-1024", "1000", "128", "8192", "4294968320", "1024x", "loud", ""}) {
+        CHECK(
+            siu::parseSettings(settings, std::string("switch-it-up settings 1\npet dog\naudio-buffer ") + odd + "\n"));
+        CHECK_EQ(settings.audioBuffer, 0);
+        CHECK(settings.pet == Pet::Dog);
+    }
+    settings.audioBuffer = 1000;  // never written: a file must not hold a size the app would refuse
+    CHECK(siu::serializeSettings(settings).find("audio-buffer") == std::string::npos);
+    settings.audioBuffer = 0;
+
     const std::string path = "siu-test-settings.txt";
     settings.pet = Pet::Dog;
+    settings.audioBuffer = 2048;
     CHECK(siu::saveSettings(settings, path));
     siu::Settings loaded;
     CHECK(siu::loadSettings(loaded, path));
     CHECK(loaded.pet == Pet::Dog);
+    CHECK_EQ(loaded.audioBuffer, 2048);
     std::remove(path.c_str());
     CHECK(!siu::loadSettings(loaded, path));
     CHECK(loaded.pet == Pet::Unset);
+    CHECK_EQ(loaded.audioBuffer, 0);
+}
+
+// A sound card for AudioHealth: it asks for `buffer` frames at a time and takes `share` of real
+// time, while the app looks 60 times a second, as it does once per frame. `jitter` moves every
+// request by up to that many seconds, the way a busy device does.
+struct CardModel {
+    double clock = 0.0;        // the app's time
+    double nextRequest = 0.0;  // when the card asks next
+    uint64_t asked = 0;        // frames asked for so far
+    uint64_t markFrames = 0;   // the latest request: frames asked for before it...
+    double markTime = 0.0;     // ...and when it came
+    bool any = false;
+    uint32_t noise = 12345;
+
+    // Runs for `seconds` and returns how many times the alarm was raised.
+    int run(siu::AudioHealth& health, double share, double seconds, int buffer = 1024, double jitter = 0.0) {
+        int alarms = 0;
+        const double period = buffer / (share * siu::kSampleRate);
+        if (nextRequest < clock) nextRequest = clock;
+        for (const double end = clock + seconds; clock < end; clock += 1.0 / 60.0) {
+            while (nextRequest <= clock) {
+                noise = noise * 1664525u + 1013904223u;
+                markFrames = asked;
+                markTime = nextRequest + jitter * (static_cast<double>(noise >> 8) / 16777216.0);
+                any = true;
+                asked += static_cast<uint64_t>(buffer);
+                nextRequest += period;
+            }
+            if (any && health.update(markFrames, markTime, clock)) ++alarms;
+        }
+        return alarms;
+    }
+};
+
+void testAudioHealth() {
+    using siu::AudioHealth;
+    CHECK(siu::validAudioBuffer(256) && siu::validAudioBuffer(1024) && siu::validAudioBuffer(4096));
+    CHECK(!siu::validAudioBuffer(0) && !siu::validAudioBuffer(128) && !siu::validAudioBuffer(1000) &&
+          !siu::validAudioBuffer(8192) && !siu::validAudioBuffer(-1024));
+
+    // A healthy card: an hour without an alarm and a share of 1, whatever the buffer size,
+    // also when its requests come up to 5 ms late (the console's renderer ticks every 5 ms).
+    for (int buffer : {256, 512, 1024, 2048, 4096}) {
+        for (double jitter : {0.0, 0.005}) {
+            AudioHealth health;
+            CardModel card;
+            card.clock = 100.0;
+            CHECK_EQ(card.run(health, 1.0, 3600.0, buffer, jitter), 0);
+            CHECK(health.windows() > 1500);
+            CHECK_EQ(health.shortWindows(), 0);
+            CHECK(health.lowestShare() > 0.995 && health.latestShare() < 1.005);
+        }
+    }
+    // A card whose clock is a little off is still healthy.
+    for (double share : {0.995, 1.005}) {
+        AudioHealth health;
+        CardModel card;
+        CHECK_EQ(card.run(health, share, 600.0, 1024, 0.005), 0);
+    }
+
+    // What 512 frames do on the console, by the model of its driver: 85% of real time.
+    // The alarm comes after the first window, which is not judged, and three short ones.
+    {
+        AudioHealth health;
+        CardModel card;
+        card.clock = 5.0;
+        card.asked = 12345;
+        CHECK_EQ(card.run(health, 0.853, 7.9, 512), 0);
+        CHECK_EQ(card.run(health, 0.853, 0.3, 512), 1);
+        CHECK(health.latestShare() > 0.84 && health.latestShare() < 0.87);
+        CHECK(health.lowestShare() < 0.87);
+        CHECK_EQ(health.shortWindows(), 3);
+        // It keeps saying so for as long as it lasts, once for every three windows.
+        CHECK_EQ(card.run(health, 0.853, 12.2, 512), 2);
+        // After the card was opened again with a larger buffer everything starts over.
+        health.reset();
+        CHECK_EQ(health.windows(), 0);
+        CHECK(health.lowestShare() == 1.0);
+        CHECK_EQ(card.run(health, 1.0, 60.0, 1024), 0);
+        CHECK_EQ(health.shortWindows(), 0);
+    }
+
+    // A few late buffers a second are enough: 2% short, also with the largest buffer.
+    for (int buffer : {512, 4096}) {
+        AudioHealth health;
+        CardModel card;
+        CHECK_EQ(card.run(health, 0.98, 8.5, buffer), 1);
+    }
+
+    // One bad moment is not a reason to change anything: a second and a half at half speed
+    // touches two windows at most, and then all is fine again.
+    {
+        AudioHealth health;
+        CardModel card;
+        CHECK_EQ(card.run(health, 1.0, 10.0), 0);
+        for (int moment = 0; moment < 5; ++moment) {
+            CHECK_EQ(card.run(health, 0.5, 1.5), 0);
+            CHECK_EQ(card.run(health, 1.0, 10.0 + moment * 0.37), 0);
+        }
+        CHECK(health.shortWindows() >= 5 && health.shortWindows() <= 10);
+        CHECK(health.lowestShare() < 0.9);
+    }
+
+    // The console sleeps, or the app stands still while it loads a file: the clock runs on,
+    // the card asks for nothing, and none of that is the card's fault.
+    {
+        AudioHealth health;
+        CardModel card;
+        CHECK_EQ(card.run(health, 1.0, 5.0), 0);
+        for (int nap = 0; nap < 10; ++nap) {
+            card.clock += 1.0 + nap * 3.0;  // from a second to half a minute
+            CHECK_EQ(card.run(health, 1.0, 1.7), 0);
+        }
+        CHECK_EQ(health.shortWindows(), 0);
+        CHECK_EQ(card.run(health, 1.0, 30.0), 0);
+        CHECK_EQ(health.shortWindows(), 0);
+    }
+
+    // A counter or a clock that starts again is no alarm either.
+    {
+        AudioHealth health;
+        CardModel card;
+        card.clock = 50.0;
+        card.asked = 1000000;
+        CHECK_EQ(card.run(health, 1.0, 5.0), 0);
+        card.asked = 0;
+        CHECK_EQ(card.run(health, 1.0, 5.0), 0);
+        card.clock = 1.0;
+        card.nextRequest = 1.0;
+        CHECK_EQ(card.run(health, 1.0, 9.0), 0);
+        CHECK_EQ(health.shortWindows(), 0);
+    }
 }
 
 // The mascots are drawn as rows of letters: a row that is too short or a
@@ -1848,6 +2005,7 @@ const TestCase kTests[] = {
     {"wav rejects bad input", testWavRejectsBadInput},
     {"kits", testKits},
     {"settings", testSettings},
+    {"sound card health", testAudioHealth},
     {"pet sprites", testPetSprites},
     {"engine idle is silent", testEngineIdleIsSilent},
     {"pad plays sample", testPadPlaysSample},

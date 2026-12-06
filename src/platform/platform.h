@@ -30,6 +30,13 @@ bool limitedMemory();
 // Tells the system that music is playing so the screen does not dim.
 void setPlaybackActive(bool active);
 
+// How many frames the sound card should ask for at a time: the smallest
+// buffer this device plays without gaps.
+int audioBufferFrames();
+
+// Called once on the audio thread, before it renders for the first time.
+void audioThreadStarted();
+
 const char* name();
 
 }  // namespace platform

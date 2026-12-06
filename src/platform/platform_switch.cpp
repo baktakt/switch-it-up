@@ -84,6 +84,23 @@ bool limitedMemory() {
 
 void setPlaybackActive(bool active) { appletSetMediaPlaybackState(active); }
 
+// SDL's audio driver for the console gives the system's audio renderer one
+// buffer at a time and then waits until it sees that buffer play. The
+// renderer works in steps of 240 frames (5 ms), and the news about a buffer
+// reaches the driver two steps late, so a buffer has to outlast three steps
+// or it runs dry before the next one is in. 512 frames do not: the sound
+// breaks up about forty times a second and plays slower than it should.
+// 1024 frames do, with 10 ms to spare.
+int audioBufferFrames() { return 1024; }
+
+void audioThreadStarted() {
+    // SDL asks for a "time critical" audio thread, and its Switch port turns
+    // every wish except "high" into the lowest priority there is: below the
+    // UI and level with the thread that downloads sounds. "High" is one step
+    // above the main thread, where a thread that feeds the sound card belongs.
+    SDL_SetThreadPriority(SDL_THREAD_PRIORITY_HIGH);
+}
+
 const char* name() { return "switch"; }
 
 }  // namespace platform

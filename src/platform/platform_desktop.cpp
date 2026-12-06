@@ -226,6 +226,10 @@ bool limitedMemory() { return false; }
 
 void setPlaybackActive(bool) {}
 
+int audioBufferFrames() { return 512; }
+
+void audioThreadStarted() {}  // SDL has already asked the system for an audio thread
+
 const char* name() { return "desktop"; }
 
 }  // namespace platform

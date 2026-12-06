@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "app/mascot.h"
 #include "app/widgets.h"
@@ -204,13 +205,13 @@ bool App::init(const AppOptions& options) {
 
     if (options_.headless) {
         // No sound card in this mode: frame() runs the engine by hand.
-    } else if (audio_.open(engine_)) {
-        const SDL_AudioSpec& spec = audio_.spec();
-        logLine("audio: %s, %d Hz, %d channels, %d frames per buffer", SDL_GetCurrentAudioDriver(), spec.freq,
-                static_cast<int>(spec.channels), static_cast<int>(spec.samples));
     } else {
-        logLine("no audio device: %s", SDL_GetError());
-        toast("no audio device found", 4.0f);
+        // A device that once needed a larger buffer than usual gets it again.
+        audioBufferKept_ = settings.audioBuffer;
+        if (!openAudio(std::max(platform::audioBufferFrames(), audioBufferKept_))) {
+            logLine("no audio device: %s", SDL_GetError());
+            toast("no audio device found", 4.0f);
+        }
     }
 
     // The sounds the player chose in the browser, and the library they come from.
@@ -238,6 +239,13 @@ void App::shutdown() {
     if (frames_ > 0) {
         logLine("%ld frames, %ld took longer than %.0f ms, the longest %.0f ms", frames_, slowFrames_,
                 kSlowFrameTime * 1000.0, worstFrame_ * 1000.0);
+    }
+    if (audioHealth_.windows() > 0) {
+        logLine(
+            "audio: %d frames per buffer, the sound card took %.1f%% of real time at its worst, %d of %d checks "
+            "were short",
+            audio_.bufferFrames(), audioHealth_.lowestShare() * 100.0, audioHealth_.shortWindows(),
+            audioHealth_.windows());
     }
     logLine(ready_ ? "leaving" : "leaving: the app could not start");
     ready_ = false;
@@ -306,12 +314,75 @@ void App::frame(double dt) {
 }
 
 // ---------------------------------------------------------------------------
+// The sound card
+// ---------------------------------------------------------------------------
+
+bool App::openAudio(int bufferFrames) {
+    audioHealth_.reset();
+    if (!audio_.open(engine_, bufferFrames)) return false;
+    const SDL_AudioSpec& spec = audio_.spec();
+    const char* driver = SDL_GetCurrentAudioDriver();
+    logLine("audio: %s, %d Hz, %d channels, %d frames per buffer", driver ? driver : "?", spec.freq,
+            static_cast<int>(spec.channels), static_cast<int>(spec.samples));
+    // SDL's pretend sound cards ("dummy" plays nothing, "disk" writes a file) time
+    // themselves with a sleep and say nothing about a real one.
+    audioWatched_ = driver && std::strcmp(driver, "dummy") != 0 && std::strcmp(driver, "disk") != 0;
+    return true;
+}
+
+// Checks that the sound card gets its audio in time. When it does not, the
+// sound breaks up, and the card gets a buffer twice as large: a hit answers
+// a little later, but it sounds whole. settings.txt remembers the size, so
+// the next start does not have to find out again.
+void App::updateAudioHealth() {
+    if (!audio_.isOpen() || !audioWatched_) return;
+    uint64_t framesBefore = 0;
+    double askedAt = 0.0;
+    if (!audio_.latestRequest(framesBefore, askedAt)) return;
+    const double now =
+        static_cast<double>(SDL_GetPerformanceCounter()) / static_cast<double>(SDL_GetPerformanceFrequency());
+    if (!audioHealth_.update(framesBefore, askedAt, now)) return;
+
+    const int frames = audio_.bufferFrames();
+    const double share = audioHealth_.latestShare() * 100.0;
+    if (frames >= kMaxAudioBuffer) {
+        // Nothing left to try. Say it once: the log is short and this would fill it.
+        if (!audioAtLargest_) {
+            logLine("audio: breaking up with %d frames per buffer (%.0f%% of real time), and that is the largest",
+                    frames, share);
+        }
+        audioAtLargest_ = true;
+        return;
+    }
+    logLine("audio: breaking up with %d frames per buffer (%.0f%% of real time), trying %d", frames, share, frames * 2);
+    if (!openAudio(frames * 2) && !openAudio(frames)) {
+        logLine("no audio device: %s", SDL_GetError());
+        toast("no audio device found", 4.0f);
+        return;
+    }
+    if (audio_.bufferFrames() == frames) return;  // the card refused the larger buffer
+    audioBufferKept_ = audio_.bufferFrames();
+    saveSettingsFile();
+    toast("the sound was breaking up: it now gets a larger buffer", 4.0f);
+}
+
+void App::saveSettingsFile() {
+    if (options_.headless) return;
+    Settings settings;
+    settings.pet = ui.pet;
+    settings.audioBuffer = audioBufferKept_;
+    const bool ok = makeDirectories(dataDir_.substr(0, dataDir_.size() - 1)) && saveSettings(settings, settingsPath_);
+    if (!ok) logLine("could not save %s", settingsPath_.c_str());
+}
+
+// ---------------------------------------------------------------------------
 // Update
 // ---------------------------------------------------------------------------
 
 void App::update(double dt) {
     ui.time += dt;
     if (input_.quitRequested()) running_ = false;
+    updateAudioHealth();
 
     const bool samplesLoading = sounds_.loading();  // asked first, so the last file is in by the time it says no
     const int arrived = sounds_.poll(engine_);
@@ -660,12 +731,7 @@ void App::choosePet(Pet pet) {
     ui.mascot.perk = 1.0f;
     ui.mascot.wag = 1.2f;
     toast(pet == Pet::Dog ? "woof!" : (pet == Pet::Cat ? "meow!" : "bzzt!"), 1.6f);
-
-    if (options_.headless) return;
-    Settings settings;
-    settings.pet = pet;
-    const bool ok = makeDirectories(dataDir_.substr(0, dataDir_.size() - 1)) && saveSettings(settings, settingsPath_);
-    if (!ok) logLine("could not save %s", settingsPath_.c_str());
+    saveSettingsFile();
 }
 
 void App::tapTempo() {

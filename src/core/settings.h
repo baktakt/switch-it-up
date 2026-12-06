@@ -1,10 +1,11 @@
-// What the player set up for themselves, kept apart from the beat: for now
-// that is the mascot they picked.
+// What belongs to the player and their device, kept apart from the beat: the
+// mascot they picked, and the sound buffer this device turned out to need.
 //
 // The file is plain text, like the project:
 //
 //     switch-it-up settings 1
 //     pet dog
+//     audio-buffer 2048
 //
 // Lines the app does not know are skipped, so an older version can read the
 // file of a newer one.
@@ -19,6 +20,9 @@ enum class Pet { Unset, Dog, Cat, Boombox };
 
 struct Settings {
     Pet pet = Pet::Unset;
+    // Frames per buffer for the sound card. The app writes this when the
+    // usual size broke up on this device. 0 means the usual size.
+    int audioBuffer = 0;
 };
 
 // "dog", "cat" or "neither", the words used in the file and on screen. Empty for Unset.

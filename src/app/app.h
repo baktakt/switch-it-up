@@ -14,6 +14,7 @@
 #include "app/sound_bank.h"
 #include "app/sound_library.h"
 #include "app/theme.h"
+#include "core/audio_health.h"
 #include "core/engine.h"
 #include "core/settings.h"
 
@@ -184,6 +185,9 @@ private:
     void restorePadSounds();
     void restoreCardSounds();
     void pollLibrary();
+    bool openAudio(int bufferFrames);
+    void updateAudioHealth();
+    void saveSettingsFile();
 
     AppOptions options_;
     SDL_Window* window_ = nullptr;
@@ -244,6 +248,12 @@ private:
     long frames_ = 0;
     long slowFrames_ = 0;
     double worstFrame_ = 0.0;
+
+    // The sound card: does it get its audio in time, and what did it need so far?
+    AudioHealth audioHealth_;
+    bool audioWatched_ = false;    // false for SDL's pretend sound cards, which keep no steady time
+    bool audioAtLargest_ = false;  // the largest buffer breaks up too, and the log has said so
+    int audioBufferKept_ = 0;      // the buffer size settings.txt holds for this device, 0 for the usual one
 };
 
 }  // namespace siu
