@@ -75,6 +75,15 @@ round of testing on real consoles.
 
 ### Changed
 
+- On the Switch a pad answers sooner. The app now hands its sound to the
+  console's sound system directly, in pieces of 5 ms, instead of through
+  SDL's buffers of 21 ms. By what is known about that sound system, the
+  wait between a hit and the moment the console starts to play it goes
+  from 11 to 38 ms down to 10 to 15 ms. The app measures the console when
+  it starts, keeps count of any holes in the sound, and goes back to the
+  buffers by itself, with a note on the screen, if the new way does not
+  hold up. The line `audio-output buffered` in `settings.txt` keeps it on
+  the buffers.
 - The sound of the engine arrives 2 ms later than before: the time the
   limiter needs to see a loud moment coming.
 - `-` now walks through four screens: pads, sequencer, drift and mixer.

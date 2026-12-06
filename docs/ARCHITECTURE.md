@@ -19,7 +19,7 @@ ones below it.
 | --- | --- | --- |
 | `src/core` | Audio engine, sequencer, built-in kits, WAV and project files | The C++ standard library only |
 | `src/app` | The app: input handling, screens, drawing, downloads from the sound library | `core`, SDL2, SDL2_ttf, libcurl (`http.cpp` only) |
-| `src/platform` | Buttons, touch, data folder and memory mode, once for the Switch and once for the desktop | `app/input.h`, SDL2, libnx (Switch file only) |
+| `src/platform` | Buttons, touch, data folder, memory mode and the console's own way to take sound, once for the Switch and once for the desktop | `app/input.h`, `core`, SDL2, libnx (Switch file only) |
 
 Keeping `core` free of SDL and libnx is what lets the unit tests and the
 offline renderer run anywhere, and it keeps the door open for other front
@@ -30,7 +30,7 @@ ends.
 | Thread | Runs | Talks to the others through |
 | --- | --- | --- |
 | UI (main) | Input, update, draw, 60 times a second | Engine commands and atomics |
-| Audio (owned by SDL) | `AudioOutput::callback`, which calls `Engine::render` | Atomics it publishes |
+| Audio (started by SDL) | `AudioOutput::callback`, or `AudioOutput::feedLoop` when sound is fed to the Switch directly. Both call `Engine::render`, and only one of them exists at a time | Atomics it publishes |
 | Loader (short-lived) | Reads your WAV files when the app starts | A locked list the UI thread empties in `SoundBank::poll` |
 | Library worker | Downloads the list of the sound library and single sounds, and reads sounds from the card | A locked queue of jobs and a locked list of results the UI thread empties in `SoundLibrary::poll` |
 
@@ -139,9 +139,14 @@ fader at 6 the same beat barely touches the limiter.
 
 ## From the engine to the sound card
 
-`app/audio_output.cpp` opens an SDL audio device at 48 kHz, 16 bit stereo.
-SDL's audio thread calls back for every buffer and the callback has the
-engine render it.
+There are two ways from `Engine::render` to the sound card. Both are in
+`app/audio_output.cpp`, and both play 48 kHz, 16 bit stereo.
+
+### Through SDL
+
+The way every device has. The app opens an SDL audio device, SDL's audio
+thread calls back for every buffer, and the callback has the engine render
+it.
 
 How many frames a buffer holds is the platform's choice
 (`platform::audioBufferFrames`): 512 on the desktop, 1024 on the Switch.
@@ -158,6 +163,61 @@ three windows in a row, is running dry: the app then opens the device again
 with buffers twice as large, says so on the screen, and keeps the size in
 `settings.txt` (`audio-buffer 2048`) so the next start begins there. The
 log has a line for each of these steps, all starting with `audio:`.
+
+### Directly, on the Switch
+
+SDL's audio driver for the Switch hands the console's audio renderer one
+buffer at a time, and waits for the news that this buffer plays before it
+fetches the next. That is why its buffers have to be long (see
+[Switch specifics](#switch-specifics)), and a long buffer is a long wait: a
+hit that comes just after a buffer was rendered sits out the 21 ms until the
+next one.
+
+The renderer itself works in ticks of 5 ms. In every tick it plays 240
+frames: a *piece*. So on the Switch the app feeds it piece by piece. A
+thread of `AudioOutput` wakes up at every tick, asks the renderer how many
+pieces it has played, and hands over just enough new ones. How many that is,
+`core/audio_feed.h` decides. It has no libnx in it, so it is tested on the
+desktop like the rest of `core`.
+
+- **How old is the news?** A piece the renderer reports as waiting may have
+  been played already. How late its reports are is written down nowhere, so
+  the feed measures it when the output opens: four times it hands over one
+  silent piece on its own and counts the ticks until the renderer reports
+  that piece as played. Two, by what is known about the renderer.
+- **How many pieces?** As many as the news hides, plus one to spare. With
+  news two ticks old that is three. The spare piece keeps the sound whole
+  when the thread wakes up a tick late. Every piece then plays 10 ms after
+  it was rendered.
+- **Holes.** The renderer does not say when it ran out of pieces. The feed
+  works that out from the ticks that went by and what it had handed over.
+  Three holes within ten seconds, and it keeps one more piece on the way,
+  which costs 5 ms. The renderer holds four pieces for a voice. If the sound
+  has holes even then, the feed gives up.
+- **Giving up.** It also gives up when a piece it handed over is never
+  played, when the renderer stops, when the renderer takes pieces faster
+  than it can play them (which is what it does with pieces it cannot read),
+  and when its reports cannot be about these pieces. `AudioHealth` watches
+  this way too, as a second opinion that knows nothing about pieces. In all
+  these cases the app closes the direct way and opens SDL's for the rest of
+  the run, with a note on the screen. The next start tries again.
+
+The log tells what happened, in lines starting with `audio:`: the delay
+that was measured, every change in the number of pieces, the reason for
+giving up, and at the end of a run how many holes, late wake-ups and pauses
+were counted. The line `audio-output buffered` in `settings.txt` keeps the
+app on SDL's way.
+
+By the model of the renderer that all of this is built on, the wait between
+a hit reaching the engine and the renderer playing it is 11 to 38 ms on
+SDL's way with 1024 frames, and 10 to 15 ms on the direct way. Those numbers
+come from the model, not from a measurement on a console.
+
+`core/pretend_renderer.h` is that model as code. The tests run the feed
+against it. On the desktop, `SIU_DIRECT_AUDIO=pretend` puts it in the place
+of the console's renderer (see [Desktop specifics](#desktop-specifics)), so
+everything except the few libnx calls in `platform_switch.cpp` can be run on
+a computer.
 
 ## Drift, the ambient machine
 
@@ -340,7 +400,9 @@ device and not to a beat: the mascot they picked and, if the app had to
 enlarge them, the size of the sound buffers. They live in `settings.txt`
 next to the project, are written the same safe way, and are read once at
 the start. A file without a mascot means a first start: the app asks for
-one.
+one. One line is only ever written by hand, and the app keeps it when it
+writes the file again: `audio-output buffered`, for a console on which the
+direct way to play sound does not work out.
 
 **WAV files** go through a parser of our own (`core/wav.cpp`) that accepts
 8, 16, 24 and 32 bit PCM and 32 and 64 bit float, checks every size it reads
@@ -358,7 +420,12 @@ is kept as `pad-sounds.txt.broken` and the pads keep their own sounds.
 
 - `siu-tests` covers the engine, the file formats, the input handling and
   the sound library without a network. It has no dependencies and runs in
-  about a second: `ctest --preset desktop`.
+  about two seconds: `ctest --preset desktop`.
+- The feed for the Switch's audio renderer is tested against a model of that
+  renderer (`core/pretend_renderer.h`): with news of every age, with a
+  thread that wakes up late or is held up halfway, and with a renderer that
+  stops, plays nothing or throws pieces away. The feed's count of the ticks
+  without sound has to be the model's own count at every single wake-up.
 - `switch-it-up --tour <dir>` drives the real app with scripted input and
   saves a picture of every screen. With `SDL_VIDEODRIVER=dummy` and
   `SDL_AUDIODRIVER=dummy` it needs neither a display nor a sound card. CI
@@ -372,21 +439,38 @@ is kept as `pad-sounds.txt.broken` and the pads keep their own sounds.
   gets no error back: the X library prints `X Error of failed request` and
   ends the program. If the copy ends like that, the app draws in software
   and keeps SDL away from the driver. That is slower, but everything works.
+- A computer plays through SDL only. To try the code that feeds the Switch
+  directly, and the app's way back to SDL when that fails, start the app
+  with `SIU_DIRECT_AUDIO=pretend`: a model of the console's audio renderer
+  takes the place of the real one, in real time. Nothing is heard, the model
+  throws the sound away, but the log shows what the console's log would.
+  `pretend:stale`, `pretend:staler`, `pretend:deaf`, `pretend:stops`,
+  `pretend:swallows`, `pretend:hiccups`, `pretend:stutters` and
+  `pretend:refuses` make the model misbehave in the ways listed in
+  `platform_desktop.cpp`.
 
 ## Switch specifics
 
 - Buttons and touch are read straight from libnx (`padUpdate`,
   `hidGetTouchScreenStates`). SDL's joystick subsystem is not started.
-- Sound goes through SDL's audio device, which sits on the system's audio
-  renderer, at 48 kHz, 16 bit stereo, 1024 frames per buffer. SDL's driver
-  hands the renderer one buffer at a time and waits until it is told that
-  the buffer plays. The renderer works in steps of 240 frames and that news
-  arrives two steps late, so a buffer has to last longer than three steps,
-  720 frames, or the renderer runs dry before the next one is there. With
-  512 frames the sound broke up on real consoles.
-- SDL gives its audio thread the lowest priority there is on this platform.
-  The callback raises it when it first runs (`platform::audioThreadStarted`),
-  so that drawing and downloads cannot hold the sound up.
+- Sound is handed to the system's audio renderer directly, 240 frames per
+  tick (see [From the engine to the sound card](#from-the-engine-to-the-sound-card)).
+  `platform_switch.cpp` sets the renderer up exactly as SDL's audio driver
+  does, with the same configuration, one voice and one block of memory,
+  because that is known to work on real consoles. What differs is what
+  happens afterwards.
+- When the direct way gives up, or `settings.txt` asks for it, sound goes
+  through SDL's audio device instead, which sits on the same renderer, with
+  1024 frames per buffer. SDL's driver hands the renderer one buffer at a
+  time and waits until it is told that the buffer plays. The renderer works
+  in ticks of 240 frames and that news arrives two ticks late, so a buffer
+  has to last longer than three ticks, 720 frames, or the renderer runs dry
+  before the next one is there. With 512 frames the sound broke up on real
+  consoles.
+- SDL gives the threads it starts the lowest priority there is on this
+  platform. The audio thread raises its own when it first runs
+  (`platform::audioThreadStarted`), so that drawing and downloads cannot
+  hold the sound up.
 - `appletGetAppletType` tells the app whether it has the full memory of the
   console. In applet mode it loads fewer of your samples.
 - The network is libcurl from devkitPro (`switch-curl`), which uses the

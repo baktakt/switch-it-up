@@ -60,7 +60,7 @@ The app keeps everything in its own folder:
 | --- | --- |
 | `/switch/switch-it-up/project.siu` | Your beat. Plain text, saved by itself a few seconds after a change and when you leave. |
 | `/switch/switch-it-up/samples/` | Your WAV files. The first 32, in alphabetical order, load onto banks c and d. |
-| `/switch/switch-it-up/settings.txt` | What you picked for yourself: the mascot. If the app ever had to enlarge its sound buffers, their size is here too. Plain text. Delete it and the app asks again. |
+| `/switch/switch-it-up/settings.txt` | What you picked for yourself: the mascot. If the app ever had to enlarge its sound buffers, their size is here too. Plain text. Delete it and the app asks again. You can add the line `audio-output buffered` to it, see "The sound crackles" below. |
 | `/switch/switch-it-up/log.txt` | What the app did the last time it ran: how it started, what it loaded, how smoothly it drew. Attach it to bug reports. |
 | `/switch/switch-it-up/pad-sounds.txt` | Which sound you chose for which pad in the sound browser. Plain text. Delete it and all pads play their own sounds again. |
 | `/switch/switch-it-up/library/` | The sounds you tried from the sound library, and the list of what the library has. Safe to delete: the app downloads again what it needs. |
@@ -164,13 +164,24 @@ inside `/switch`.
 app got. Please open an issue and attach the file.
 
 **The sound crackles, stutters or seems distorted.** The console is not
-getting the sound fast enough. The app checks for that while it runs: within
-about ten seconds a note says "the sound was breaking up: it now gets a
-larger buffer", and the sound should be clean from then on, with a slightly
-longer delay between a press and its sound. The size is kept as the line
-`audio-buffer` in `settings.txt`; delete that line to go back. If the sound
-is bad and no note shows, or it stays bad, please open an issue and attach
-`log.txt`. Its lines starting with `audio:` say what the console did.
+getting the sound fast enough. The app checks for that while it runs, and it
+has two steps to take.
+
+It starts by handing the sound to the console in very small pieces, because
+that way a pad answers fastest. If that cannot be set up, or does not hold
+up, a note that begins with "the quick way to play sound" says so, and for
+the rest of that run the sound goes through larger buffers, with a slightly
+longer delay between a press and its sound.
+
+If those break up as well, within about ten seconds a note says "the sound
+was breaking up: it now gets a larger buffer", and the sound should be clean
+from then on. That size is kept as the line `audio-buffer` in
+`settings.txt`; delete the line to go back.
+
+If the sound is bad and no note shows, or there is no sound at all, add the
+line `audio-output buffered` to `settings.txt`. The app then uses the steady
+way from the start. Please also open an issue and attach `log.txt`. Its
+lines starting with `audio:` say what the console did.
 
 **"could not read your beat".** The project file was damaged. The app moved it
 to `project.siu.broken` and started with the demo beat. The file is plain
