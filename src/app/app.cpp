@@ -644,6 +644,7 @@ void App::toggleDrone() {
 }
 
 void App::openPetPicker() {
+    if (soundBrowserOpen()) return;  // one panel at a time: a sound is being chosen
     ui.petPickerOpen = true;
     ui.petPickerAge = 0.0f;
     ui.helpOpen = false;
@@ -761,7 +762,7 @@ void App::toast(const std::string& message, float seconds) {
 bool App::soundBrowserOpen() const { return soundBrowser_ && soundBrowser_->isOpen(); }
 
 void App::openSoundBrowser(int pad) {
-    if (!soundBrowser_ || soundBrowser_->isOpen() || ui.helpOpen || ui.erasing) return;
+    if (!soundBrowser_ || soundBrowser_->isOpen() || ui.helpOpen || ui.petPickerOpen || ui.erasing) return;
     if (pad < 0 || pad >= kNumPads) return;
     selectPad(pad);
     soundBrowser_->open(*this, pad);
