@@ -39,6 +39,7 @@ add_library(siu_core STATIC
     src/core/files.cpp
     src/core/kits.cpp
     src/core/library.cpp
+    src/core/limiter.cpp
     src/core/log.cpp
     src/core/project.cpp
     src/core/settings.cpp

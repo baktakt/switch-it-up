@@ -54,8 +54,18 @@ round of testing on real consoles.
   meters. Faders glide, so moving one never clicks. Levels are saved with
   the project.
 
+### Fixed
+
+- The limiter cut the top off every wave that was too loud. That added
+  about 1.5 % of distortion to a loud bass note and flattened the loudest
+  hits of a full beat. It now looks 2 ms ahead and turns the volume down
+  smoothly before a loud moment, holds it there for 20 ms and lets it come
+  back gently. A loud note comes out as the same note, only quieter.
+
 ### Changed
 
+- The sound of the engine arrives 2 ms later than before: the time the
+  limiter needs to see a loud moment coming.
 - `-` now walks through four screens: pads, sequencer, drift and mixer.
 - `Engine::setPadGain` and `Engine::setMasterGain` are replaced by fader
   levels: `setPadLevel` and `setBusLevel`.

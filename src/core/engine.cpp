@@ -7,8 +7,6 @@ namespace siu {
 namespace {
 
 constexpr int kReleaseFrames = 144;  // 3 ms fade for choked and stolen voices
-constexpr float kLimiterThreshold = 0.92f;
-constexpr float kLimiterRelease = 0.99985f;  // per frame, roughly 140 ms
 constexpr int kClickFrames = kSampleRate * 30 / 1000;
 constexpr float kTwoPi = 6.28318530717958647692f;
 constexpr float kMainHeadroom = 0.8f;  // the main fader at unity, leaves room before the limiter
@@ -514,33 +512,24 @@ void Engine::addBus(Bus bus, float* out, const float* in, int frames, float& pea
     busGains_[index] = gain;
 }
 
-// The main fader followed by a limiter with an instant attack, so the output
-// can never pass the threshold no matter how many pads are hit at once.
+// The main fader, then the limiter: the output can never pass the limiter's
+// ceiling, no matter how many pads are hit at once. See core/limiter.h.
 void Engine::applyMaster(float* out, int frames) {
     const int main = static_cast<int>(Bus::Main);
     const float target = busGainFor(Bus::Main, busLevels_[main].load(std::memory_order_relaxed));
     float gain = busGains_[main];
-    float envelope = limiterEnvelope_;
-    float blockPeak = 0.0f;
     for (int i = 0; i < frames; ++i) {
         gain += (target - gain) * kFaderGlide;
-        float left = out[2 * i] * gain;
-        float right = out[2 * i + 1] * gain;
-        const float peak = std::max(std::fabs(left), std::fabs(right));
-        envelope = peak > envelope ? peak : envelope * kLimiterRelease;
-        if (envelope > kLimiterThreshold) {
-            const float reduction = kLimiterThreshold / envelope;
-            left *= reduction;
-            right *= reduction;
-        }
-        out[2 * i] = left;
-        out[2 * i + 1] = right;
-        blockPeak = std::max(blockPeak, std::max(std::fabs(left), std::fabs(right)));
+        out[2 * i] *= gain;
+        out[2 * i + 1] *= gain;
     }
-    if (envelope < 1e-9f) envelope = 0.0f;                // keep denormals out of the next block
     if (std::fabs(target - gain) < 1e-4f) gain = target;  // about -80 dB away: done
-    limiterEnvelope_ = envelope;
     busGains_[main] = gain;
+
+    limiter_.process(out, frames);
+
+    float blockPeak = 0.0f;
+    for (int i = 0; i < frames * 2; ++i) blockPeak = std::max(blockPeak, std::fabs(out[i]));
     busPeaks_[main].store(blockPeak, std::memory_order_relaxed);
     peak_.store(blockPeak, std::memory_order_relaxed);
 }

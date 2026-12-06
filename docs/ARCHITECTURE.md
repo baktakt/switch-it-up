@@ -88,8 +88,7 @@ oldest voice has to make room, the old sound fades over 3 ms in a spare slot
 instead of stopping dead, which would click.
 
 Each voice reads its sample with linear interpolation, so pitch is just a
-playback rate. The sum of all voices goes through a limiter that reacts at
-once and recovers over roughly 140 ms.
+playback rate.
 
 ## The mixer
 
@@ -98,7 +97,8 @@ on top: drums (all voices), drift (the ambient machine), click (the
 metronome) and main. A fader is a whole number from 0 to 10, stored as an
 atomic, and `mixGain` turns it into a gain on a square curve: 8 plays a
 sound as it is, 4 is about -12 dB, 10 about +4 dB, 0 is silent. The main
-fader at 8 is a gain of 0.8, which leaves room before the limiter.
+fader at 8 is a gain of 0.8, which leaves room before the limiter: one sound
+alone never reaches it.
 
 `Engine::render` mixes each bus in chunks of up to 256 frames into a scratch
 buffer of its own, then adds it to the output through the bus fader, so
@@ -107,6 +107,35 @@ its new gain over about 10 ms, frame by frame, so pulling a fader while a
 sound plays does not click (the test `fader glides` checks this). After its
 fader every bus publishes its peak, which the meters on the mixer screen
 show.
+
+## The limiter
+
+Several sounds at once are often louder than a sound card can play: a beat
+with a bass under it easily peaks at twice the ceiling. The last thing in
+`Engine::render` is therefore a limiter (`core/limiter.h`) that keeps every
+frame under 0.92, whatever comes in.
+
+It must not do that by turning each frame down as it arrives. That cuts the
+top off every wave that is too loud, and on a bass note about 1.5 % of what
+you then hear was never played. The limiter knows what is coming instead: it
+holds the mix back by 96 frames (2 ms) and uses that time.
+
+- The gain goes down in a smooth curve that is complete when the loud frame
+  is played.
+- It stays down for 20 ms after a peak. The wave tops of a bass note are
+  closer together than that, so the gain stands still from one to the next
+  instead of following every wave.
+- Then it comes back over a few tenths of a second.
+
+What comes out is always what went in, times a gain that moves gently. The
+tests `limiter holds every stream` and `loud bass keeps its shape` check
+that, and that no frame ever passes the ceiling. The price is that
+everything `Engine::render` hands out is `Engine::kLatencyFrames` late.
+
+With the faders at 8 a full beat is 7 to 9 dB over the ceiling on its
+loudest hits, so the limiter works on every one of them and the beat sounds
+pressed together. That is a choice of level, not a fault: with the main
+fader at 6 the same beat barely touches the limiter.
 
 ## Drift, the ambient machine
 
