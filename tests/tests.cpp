@@ -16,6 +16,7 @@
 #include "app/input.h"
 #include "app/pet_sprites.h"
 #include "app/sound_library.h"
+#include "core/audio_feed.h"
 #include "core/audio_health.h"
 #include "core/drift.h"
 #include "core/engine.h"
@@ -24,6 +25,7 @@
 #include "core/library.h"
 #include "core/limiter.h"
 #include "core/log.h"
+#include "core/pretend_renderer.h"
 #include "core/project.h"
 #include "core/settings.h"
 #include "core/spsc_queue.h"
@@ -346,18 +348,47 @@ void testSettings() {
     CHECK(siu::serializeSettings(settings).find("audio-buffer") == std::string::npos);
     settings.audioBuffer = 0;
 
+    // The way sound gets to the console: only a player writes that line, by hand, and only
+    // "buffered" changes anything. The app keeps the line when it writes the file again.
+    CHECK(!settings.audioBuffered);
+    CHECK(siu::serializeSettings(settings).find("audio-output") == std::string::npos);
+    CHECK(siu::parseSettings(settings, "switch-it-up settings 1\npet cat\naudio-output buffered\naudio-buffer 2048\n"));
+    CHECK(settings.audioBuffered);
+    CHECK(settings.pet == Pet::Cat);
+    CHECK_EQ(settings.audioBuffer, 2048);
+    {
+        siu::Settings read;
+        CHECK(siu::parseSettings(read, siu::serializeSettings(settings)));
+        CHECK(read.audioBuffered);
+        CHECK(read.pet == Pet::Cat);
+        CHECK_EQ(read.audioBuffer, 2048);
+    }
+    for (const char* other : {"direct", "sdl", "Buffered", "buffered-ish", "1", ""}) {
+        CHECK(siu::parseSettings(settings,
+                                 std::string("switch-it-up settings 1\npet dog\naudio-output ") + other + "\n"));
+        CHECK(!settings.audioBuffered);
+        CHECK(settings.pet == Pet::Dog);
+    }
+    CHECK(siu::parseSettings(settings, "switch-it-up settings 1\naudio-output buffered\n"));
+    CHECK(siu::parseSettings(settings,
+                             "switch-it-up settings 1\npet dog\n"));  // a file without the line: back to the usual
+    CHECK(!settings.audioBuffered);
+
     const std::string path = "siu-test-settings.txt";
     settings.pet = Pet::Dog;
     settings.audioBuffer = 2048;
+    settings.audioBuffered = true;
     CHECK(siu::saveSettings(settings, path));
     siu::Settings loaded;
     CHECK(siu::loadSettings(loaded, path));
     CHECK(loaded.pet == Pet::Dog);
     CHECK_EQ(loaded.audioBuffer, 2048);
+    CHECK(loaded.audioBuffered);
     std::remove(path.c_str());
     CHECK(!siu::loadSettings(loaded, path));
     CHECK(loaded.pet == Pet::Unset);
     CHECK_EQ(loaded.audioBuffer, 0);
+    CHECK(!loaded.audioBuffered);
 }
 
 // A sound card for AudioHealth: it asks for `buffer` frames at a time and takes `share` of real
@@ -489,6 +520,651 @@ void testAudioHealth() {
         card.nextRequest = 1.0;
         CHECK_EQ(card.run(health, 1.0, 9.0), 0);
         CHECK_EQ(health.shortWindows(), 0);
+    }
+}
+
+// The clock that counts the console's ticks. `Wakes` plays a console and a thread: the
+// console ticks every `tickLength`, and the thread wakes up for a tick `lateness()` after
+// it, when ticks may already have gone by. It counts the wake-ups at which the clock
+// said something else than what happened.
+struct Wakes {
+    siu::TickClock clock;
+    double tickLength = 5000000.0;  // nanoseconds, and not quite what the clock was told
+    double start = 123456789.0;
+    long long tick = 0;      // the tick that wakes the thread next
+    long long reached = -1;  // the latest tick there had been at the latest wake-up
+    long long wrong = 0;
+    long long late = 0;  // wake-ups that found more than one tick gone
+
+    template <typename Lateness>
+    void run(long long wakeUps, Lateness lateness) {
+        for (long long i = 0; i < wakeUps; ++i) {
+            const double at = start + static_cast<double>(tick) * tickLength + lateness();
+            const int said = clock.wake(static_cast<uint64_t>(at));
+            const long long now = static_cast<long long>(std::floor((at - start) / tickLength));
+            const long long gone = reached < 0 ? 1 : now - reached;
+            if (said != gone) ++wrong;
+            if (gone > 1) ++late;
+            reached = now;
+            tick = now + 1;  // the thread sleeps until the first tick after this wake-up
+        }
+    }
+};
+
+void testTickClock() {
+    const double ms = 1000000.0;
+    uint32_t noise = 2024;
+    const auto random = [&noise] {  // 0 to 1
+        noise = noise * 1664525u + 1013904223u;
+        return static_cast<double>(noise >> 8) / 16777216.0;
+    };
+
+    // A thread that is woken a moment after every tick: one tick per wake-up, for hours.
+    {
+        Wakes wakes;
+        wakes.run(2000000, [&] { return 0.02 * ms + 0.1 * ms * random(); });
+        CHECK_EQ(wakes.wrong, 0);
+        CHECK_EQ(wakes.late, 0);
+        CHECK_EQ(wakes.tick, 2000000);
+    }
+    // The console's clock and the device's are never quite the same: 200 parts in a million
+    // either way add up to a whole tick within half a minute, and must not be counted as one.
+    for (double off : {-0.0002, 0.0002}) {
+        Wakes wakes;
+        wakes.tickLength *= 1.0 + off;
+        wakes.run(2000000, [&] { return 0.02 * ms + 0.1 * ms * random(); });
+        CHECK_EQ(wakes.wrong, 0);
+        CHECK_EQ(wakes.late, 0);
+    }
+    // A wake-up that is late, but still before the next tick, is one tick. One that comes
+    // after the next tick or the ones after that is two or more, and is counted as that.
+    // (In the last eighth of a tick the clock takes the next tick as gone already. Sound
+    // handed over that late would hardly be in time for it.)
+    for (double off : {-0.0002, 0.0, 0.0002}) {
+        Wakes wakes;
+        wakes.tickLength *= 1.0 + off;
+        wakes.run(1000000, [&] {
+            const double dice = random();
+            if (dice < 0.90) return 0.02 * ms + 0.2 * ms * random();
+            const double within = 0.02 * ms + 0.8 * wakes.tickLength * random();
+            if (dice < 0.95) return within;                                         // late, within its tick
+            return within + (1.0 + std::floor(3.0 * random())) * wakes.tickLength;  // one to three ticks late
+        });
+        CHECK_EQ(wakes.wrong, 0);
+        CHECK(wakes.late > 40000);
+    }
+    // After a pause every tick of it is counted, and the count is right again at once.
+    {
+        siu::TickClock clock;
+        uint64_t now = 50 * 1000000000ull;
+        CHECK_EQ(clock.wake(now), 1);  // the first: nothing to compare with
+        for (int i = 0; i < 100; ++i) CHECK_EQ(clock.wake(now += 5000000), 1);
+        CHECK_EQ(clock.wake(now += 3 * 1000000000ull), 600);
+        for (int i = 0; i < 100; ++i) CHECK_EQ(clock.wake(now += 5000000), 1);
+        CHECK_EQ(clock.wake(now += 15000000), 3);
+        CHECK_EQ(clock.wake(now += 5000000), 1);
+        // A day of sleep does not overflow anything.
+        CHECK_EQ(clock.wake(now += 86400ull * 1000000000ull), 86400 * 200);
+        CHECK_EQ(clock.wake(now += 5000000), 1);
+        // A clock that runs backwards starts the count again.
+        CHECK_EQ(clock.wake(now -= 1000000000ull), 1);
+        CHECK_EQ(clock.wake(now += 5000000), 1);
+        CHECK_EQ(clock.wake(now += 10000000), 2);
+        clock.reset();
+        CHECK_EQ(clock.wake(now += 700000000ull), 1);
+    }
+    // Another length of tick. And how far into the ticks after a wake-up a later moment is:
+    // the thread asks that when it has handed its sound over, to know whether it was in time.
+    {
+        siu::TickClock clock(1000);
+        CHECK_EQ(clock.passed(5000), 0);  // no wake-up yet
+        CHECK_EQ(clock.wake(10), 1);
+        CHECK_EQ(clock.passed(10), 0);
+        CHECK_EQ(clock.passed(900), 0);
+        CHECK_EQ(clock.passed(1009), 0);
+        CHECK_EQ(clock.passed(1010), 1);
+        CHECK_EQ(clock.passed(3500), 3);
+        CHECK_EQ(clock.passed(5), 0);  // before the wake-up
+        CHECK_EQ(clock.wake(1010), 1);
+        CHECK_EQ(clock.wake(4015), 3);
+        CHECK_EQ(clock.passed(4500), 0);
+        CHECK_EQ(clock.passed(5100), 1);
+        CHECK_EQ(clock.wake(5012), 1);
+    }
+}
+
+// The audio thread for AudioFeed, with the pretend console in the place of the real one. At
+// every tick the console wakes the thread, which fetches the news, asks the feed and hands
+// over what the feed says: unless it is held up, and sleeps through the tick.
+struct FeedThread {
+    siu::PretendRenderer console;
+    siu::AudioFeed feed;
+    int room = 8;        // pieces the driver has free
+    int held = 0;        // ticks the thread will still sleep through
+    int missed = 0;      // ticks it slept through since its latest wake-up
+    int lastHanded = 0;  // pieces handed over at the latest wake-up
+    int mostAtOnce = 0;
+    long long wakeUps = 0;
+    // Wake-ups at which the feed's count of the ticks without sound was not the console's.
+    long long countsDiffer = 0;
+    int mostWaiting = 0;
+
+    explicit FeedThread(int staleness = 0, siu::PretendRenderer::Fault fault = siu::PretendRenderer::Fault::None)
+        : console(staleness, fault) {}
+
+    void wake(int ticksGone) {
+        lastHanded = feed.step(console.news(), ticksGone, room);
+        mostAtOnce = std::max(mostAtOnce, lastHanded);
+        if (feed.gaveUp() == siu::AudioFeed::GaveUp::No && feed.emptyTicks() != console.emptyTicks()) ++countsDiffer;
+        ++wakeUps;
+    }
+    void handOver() {
+        console.handOver(lastHanded);
+        console.countEmptyTicks(feed.measured());
+        mostWaiting = std::max(mostWaiting, console.waiting());
+    }
+
+    // Runs for `ticks` ticks. `holdUp()` is asked at every wake-up. When it says n, the thread
+    // sleeps through the n ticks that follow. When it says -n, the thread is held up in the
+    // middle of its work: n ticks go by before the pieces of this wake-up reach the console,
+    // and the wake-up for those ticks is waiting for the thread when it is done.
+    template <typename HoldUp>
+    void run(long long ticks, HoldUp holdUp) {
+        for (long long i = 0; i < ticks; ++i) {
+            console.tick();
+            if (held > 0) {
+                --held;
+                ++missed;
+                continue;
+            }
+            wake(missed + 1);
+            missed = 0;
+            int hold = holdUp();
+            while (hold < 0) {
+                for (int tick = 0; tick < -hold; ++tick) console.tick();
+                i += -hold;
+                handOver();
+                feed.lateHandOver(-hold);
+                wake(-hold);
+                hold = holdUp();
+            }
+            handOver();
+            held = hold;
+        }
+    }
+    void run(long long ticks) {
+        run(ticks, [] { return 0; });
+    }
+    // A wake-up on time, and then one that comes `late` ticks late.
+    void lateWake(int late) {
+        bool first = true;
+        run(late + 2, [&] {
+            const int hold = first ? late : 0;
+            first = false;
+            return hold;
+        });
+    }
+    // A wake-up on time whose pieces reach the console `late` ticks late, and the wake-up that follows at once.
+    void slowTurn(int late) {
+        bool first = true;
+        run(1, [&] {
+            const int hold = first ? -late : 0;
+            first = false;
+            return hold;
+        });
+    }
+};
+
+void testAudioFeedMeasures() {
+    using siu::AudioFeed;
+    using Fault = siu::PretendRenderer::Fault;
+
+    // The console as the model has it: a piece is reported two ticks after it was handed
+    // over. The feed finds that out with four pieces of its own, one at a time, and then
+    // puts three on the way: the two the news hides, and one to spare.
+    {
+        FeedThread thread;
+        CHECK(!thread.feed.measured());
+        CHECK_EQ(thread.feed.ahead(), 0);
+        thread.run(8);
+        CHECK(!thread.feed.measured());
+        CHECK_EQ(thread.feed.handed(), 4);
+        CHECK_EQ(thread.mostAtOnce, 1);
+        thread.run(1);
+        CHECK(thread.feed.measured());
+        CHECK_EQ(thread.feed.newsDelay(), 2);
+        CHECK_EQ(thread.feed.shortestNewsDelay(), 2);
+        CHECK_EQ(thread.feed.ahead(), 3);
+        CHECK_EQ(thread.lastHanded, 3);
+        CHECK_EQ(thread.feed.handed(), 7);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::No);
+    }
+    // News that is a tick older takes a piece more. That is as many as the console holds.
+    {
+        FeedThread thread(1);
+        thread.run(12);
+        CHECK(!thread.feed.measured());
+        thread.run(1);
+        CHECK(thread.feed.measured());
+        CHECK_EQ(thread.feed.newsDelay(), 3);
+        CHECK_EQ(thread.feed.ahead(), 4);
+        CHECK_EQ(thread.lastHanded, 4);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::No);
+    }
+    // Older still, and no number of pieces the console holds has one to spare: not this way.
+    {
+        FeedThread thread(2);
+        thread.run(100);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::TooLate);
+        CHECK_EQ(thread.feed.newsDelay(), 4);
+        CHECK_EQ(thread.feed.handed(), 4);
+        CHECK_EQ(thread.feed.ahead(), 0);
+        CHECK_EQ(thread.feed.step(thread.console.news(), 1, 8), 0);
+    }
+
+    // A probe that a late wake-up got in the way of says nothing, and is sent again.
+    {
+        FeedThread thread;
+        thread.run(3);  // the first probe is done and the second is out
+        thread.lateWake(1);
+        for (int i = 0; i < 100 && !thread.feed.measured(); ++i) thread.run(1);
+        CHECK(thread.feed.measured());
+        CHECK_EQ(thread.feed.newsDelay(), 2);
+        CHECK_EQ(thread.feed.shortestNewsDelay(), 2);
+        CHECK_EQ(thread.feed.ahead(), 3);
+        CHECK_EQ(thread.feed.handed(), 5 + 3);  // five probes for four measurements
+    }
+    // A thread that is late every single time cannot measure anything.
+    {
+        FeedThread thread;
+        thread.run(200, [] { return 1; });
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::Unsteady);
+        CHECK_EQ(thread.feed.handed(), AudioFeed::kProbeTries);
+        CHECK(!thread.feed.measured());
+    }
+    // A console that never plays the probe.
+    {
+        FeedThread thread(0, Fault::Deaf);
+        thread.run(AudioFeed::kProbeLimit);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::No);
+        thread.run(1);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::NoAnswer);
+        CHECK_EQ(thread.feed.handed(), 1);
+    }
+    // No room in the driver: the probe waits for it.
+    {
+        FeedThread thread;
+        thread.room = 0;
+        thread.run(50);
+        CHECK_EQ(thread.feed.handed(), 0);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::No);
+        thread.room = 8;
+        thread.run(9);
+        CHECK(thread.feed.measured());
+        CHECK_EQ(thread.feed.newsDelay(), 2);
+    }
+    // The console may have counted before the feed came along, and its count may wrap.
+    for (uint32_t before : {5u, 0xFFFFFFFCu, 0xFFFFFFFFu}) {
+        FeedThread thread;
+        thread.console = siu::PretendRenderer(0, Fault::None, before);
+        thread.feed.reset(before);
+        thread.run(100000);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::No);
+        CHECK_EQ(thread.feed.ahead(), 3);
+        CHECK_EQ(thread.console.emptyTicks(), 0);
+        CHECK_EQ(thread.feed.holes(), 0);
+        // Four probes, three pieces at once, a tick for the news of those to arrive, and one per tick since.
+        CHECK_EQ(static_cast<uint32_t>(thread.feed.handed() - before), 4 + 3 + 100000 - 10);
+    }
+}
+
+void testAudioFeedKeepsOneToSpare() {
+    using siu::AudioFeed;
+
+    for (int staleness : {0, 1}) {
+        FeedThread thread(staleness);
+        thread.run(40);
+        CHECK(thread.feed.measured());
+        const uint32_t handedBefore = thread.feed.handed();
+        thread.console.forgetWaits();
+
+        // All is well: one piece per tick, no tick without one, and every piece is played two
+        // ticks after it was handed over. That is the 10 ms this way of playing costs.
+        thread.run(200000);
+        CHECK_EQ(thread.feed.handed() - handedBefore, 200000);
+        CHECK_EQ(thread.mostAtOnce, thread.feed.ahead());  // only at the start
+        CHECK_EQ(thread.console.emptyTicks(), 0);
+        CHECK_EQ(thread.feed.emptyTicks(), 0);
+        CHECK_EQ(thread.feed.holes(), 0);
+        CHECK_EQ(thread.feed.lateWakes(), 0);
+        CHECK_EQ(thread.console.shortestWait(), 2);
+        CHECK_EQ(thread.console.longestWait(), 2);
+        CHECK(thread.mostWaiting <= AudioFeed::kMostAhead);
+
+        // A wake-up that is one tick late is what the spare piece is for: nothing is heard,
+        // however often it happens. The feed hands over two pieces the next time.
+        uint32_t noise = 7;
+        long long holdUps = 0;
+        thread.run(200000, [&] {
+            noise = noise * 1664525u + 1013904223u;
+            const int hold = (noise >> 8) % 20 == 0 ? 1 : 0;
+            holdUps += hold;
+            return hold;
+        });
+        thread.run(10);
+        CHECK(holdUps > 5000);
+        CHECK_EQ(thread.feed.lateWakes(), holdUps);
+        CHECK_EQ(thread.feed.latestWake(), 1);
+        CHECK_EQ(thread.console.emptyTicks(), 0);
+        CHECK_EQ(thread.feed.emptyTicks(), 0);
+        CHECK_EQ(thread.feed.holes(), 0);
+        CHECK_EQ(thread.feed.ahead(), 3 + staleness);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::No);
+        // Even a thread that only ever wakes up for every other tick keeps the sound whole.
+        thread.run(20000, [] { return 1; });
+        thread.run(10);
+        CHECK_EQ(thread.console.emptyTicks(), 0);
+        CHECK_EQ(thread.feed.holes(), 0);
+        CHECK_EQ(thread.countsDiffer, 0);
+        CHECK(thread.mostWaiting <= AudioFeed::kMostAhead);
+        CHECK_EQ(thread.feed.pauses(), 0);
+        CHECK_EQ(thread.feed.raised(), 0);
+    }
+}
+
+void testAudioFeedCountsHoles() {
+    using siu::AudioFeed;
+
+    // Two ticks late is one tick without sound. The feed cannot prevent it, but it knows:
+    // its count is the console's own. Far apart, such holes change nothing.
+    {
+        FeedThread thread;
+        thread.run(40);
+        for (int i = 1; i <= 8; ++i) {
+            thread.lateWake(2);
+            CHECK_EQ(thread.console.emptyTicks(), i);
+            CHECK_EQ(thread.feed.emptyTicks(), i);
+            CHECK_EQ(thread.feed.holes(), i);
+            thread.run(AudioFeed::kTroubleWindow / 2);  // three holes take longer than the window
+        }
+        CHECK_EQ(thread.feed.lateWakes(), 8);
+        CHECK_EQ(thread.feed.latestWake(), 2);
+        CHECK_EQ(thread.feed.ahead(), 3);
+        CHECK_EQ(thread.feed.raised(), 0);
+        CHECK_EQ(thread.countsDiffer, 0);
+        // A longer hold-up is a longer hole, and still one hole.
+        thread.lateWake(7);
+        CHECK_EQ(thread.console.emptyTicks(), 8 + 6);
+        CHECK_EQ(thread.feed.emptyTicks(), 8 + 6);
+        CHECK_EQ(thread.feed.holes(), 9);
+        CHECK_EQ(thread.feed.latestWake(), 7);
+        CHECK_EQ(thread.countsDiffer, 0);
+    }
+
+    // Three holes within ten seconds: the feed puts one more piece on the way, and what
+    // made the holes no longer does.
+    {
+        FeedThread thread;
+        thread.run(40);
+        thread.lateWake(2);
+        thread.run(500);
+        thread.lateWake(2);
+        thread.run(500);
+        CHECK_EQ(thread.feed.ahead(), 3);
+        thread.lateWake(2);
+        CHECK_EQ(thread.feed.holes(), 3);
+        CHECK_EQ(thread.feed.ahead(), 4);
+        CHECK_EQ(thread.feed.raised(), 1);
+        thread.run(20);
+        thread.console.forgetWaits();
+        for (int i = 0; i < 50; ++i) {
+            thread.lateWake(2);
+            thread.run(30);
+        }
+        CHECK_EQ(thread.console.emptyTicks(), 3);
+        CHECK_EQ(thread.feed.emptyTicks(), 3);
+        CHECK_EQ(thread.feed.holes(), 3);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::No);
+        CHECK_EQ(thread.countsDiffer, 0);
+        // The price: every piece is on its way a tick longer.
+        thread.console.forgetWaits();
+        thread.run(1000);
+        CHECK_EQ(thread.console.shortestWait(), 3);
+        CHECK_EQ(thread.console.longestWait(), 3);
+
+        // Holes all the same, with as many pieces on the way as the console holds: give up.
+        thread.lateWake(3);
+        thread.run(500);
+        thread.lateWake(3);
+        thread.run(500);
+        CHECK_EQ(thread.feed.holes(), 5);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::No);
+        thread.lateWake(3);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::Holes);
+        CHECK_EQ(thread.feed.holes(), 6);
+        CHECK_EQ(thread.feed.ahead(), 4);
+        const uint32_t handed = thread.feed.handed();
+        thread.run(100);
+        CHECK_EQ(thread.feed.handed(), handed);
+    }
+
+    // The thread held up in the middle of its work, so that the pieces reach the console
+    // late. One tick late is what the spare piece is for. Two ticks late is a tick without
+    // sound, three are two.
+    for (int staleness : {0, 1}) {
+        FeedThread thread(staleness);
+        thread.run(40);
+        for (int i = 0; i < 20; ++i) {
+            thread.slowTurn(1);
+            thread.run(AudioFeed::kTroubleWindow);
+        }
+        CHECK_EQ(thread.console.emptyTicks(), 0);
+        CHECK_EQ(thread.feed.emptyTicks(), 0);
+        CHECK_EQ(thread.feed.holes(), 0);
+        thread.slowTurn(2);
+        thread.run(AudioFeed::kTroubleWindow);
+        CHECK_EQ(thread.console.emptyTicks(), 1);
+        CHECK_EQ(thread.feed.emptyTicks(), 1);
+        CHECK_EQ(thread.feed.holes(), 1);
+        thread.slowTurn(3);
+        thread.run(AudioFeed::kTroubleWindow);
+        CHECK_EQ(thread.console.emptyTicks(), 3);
+        CHECK_EQ(thread.feed.emptyTicks(), 3);
+        CHECK_EQ(thread.feed.holes(), 2);
+        CHECK_EQ(thread.feed.ahead(), 3 + staleness);
+        CHECK_EQ(thread.countsDiffer, 0);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::No);
+    }
+    // A probe that left late says nothing either.
+    {
+        FeedThread thread;
+        thread.slowTurn(1);
+        for (int i = 0; i < 100 && !thread.feed.measured(); ++i) thread.run(1);
+        CHECK(thread.feed.measured());
+        CHECK_EQ(thread.feed.newsDelay(), 2);
+        CHECK_EQ(thread.feed.shortestNewsDelay(), 2);
+        CHECK_EQ(thread.feed.handed(), 5 + 3);
+    }
+
+    // Hold-ups of every kind, for a long time, and the feed's count of the ticks without
+    // sound is the console's at every single wake-up: it never hears about them, it works
+    // them out. That holds for both ages of the news, until the feed gives up.
+    for (int staleness : {0, 1}) {
+        for (uint32_t seed : {1u, 2u, 3u, 4u, 5u, 6u}) {
+            FeedThread thread(staleness);
+            uint32_t noise = seed;
+            // Rare enough that the feed does not give up for a while, and now and then a burst.
+            const auto holdUps = [&](uint32_t one) {
+                noise = noise * 1664525u + 1013904223u;
+                const uint32_t dice = (noise >> 8) % (one * 40);
+                return dice < 20   ? 1
+                       : dice < 24 ? 2
+                       : dice < 26 ? 3
+                       : dice < 27 ? 6
+                       : dice < 37 ? -1
+                       : dice < 40 ? -2
+                       : dice < 41 ? -3
+                                   : 0;
+            };
+            thread.run(100000, [&] { return holdUps(1500); });
+            CHECK(thread.feed.measured());
+            CHECK(thread.feed.lateWakes() > 0);
+            thread.run(20000, [&] { return holdUps(1); });
+            CHECK(thread.feed.holes() > 0);
+            CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::Holes);
+            CHECK_EQ(thread.countsDiffer, 0);
+            CHECK(thread.mostWaiting <= AudioFeed::kMostAhead);
+            CHECK(thread.mostAtOnce <= AudioFeed::kMostAhead);
+            CHECK(thread.wakeUps > 50000);
+        }
+    }
+
+    // The app in the background, the console asleep: when the thread comes back after half
+    // a second or a day, that was a pause and not a hole. It goes on where it was.
+    {
+        FeedThread thread;
+        thread.run(40);
+        for (int away : {AudioFeed::kPause, 2000, 17280000}) {
+            const uint32_t handed = thread.feed.handed();
+            thread.lateWake(away - 1);
+            CHECK_EQ(thread.lastHanded, 3);                  // all at once: nothing is left on the way
+            CHECK_EQ(thread.feed.handed() - handed, 1 + 3);  // and the one before the pause
+            thread.run(1);
+            CHECK_EQ(thread.lastHanded, 0);  // the news of the three is not in yet
+            thread.run(50);
+            CHECK_EQ(thread.feed.handed() - handed, 1 + 3 + 50);
+        }
+        CHECK_EQ(thread.feed.pauses(), 3);
+        CHECK_EQ(thread.feed.holes(), 0);
+        CHECK_EQ(thread.feed.emptyTicks(), 0);
+        CHECK_EQ(thread.feed.lateWakes(), 0);
+        CHECK_EQ(thread.feed.ahead(), 3);
+        const uint32_t empty = thread.console.emptyTicks();
+        thread.run(5000);
+        CHECK_EQ(thread.console.emptyTicks(), empty);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::No);
+        // Just short of a pause it is a hole, a long one.
+        thread.lateWake(AudioFeed::kPause - 2);
+        CHECK_EQ(thread.feed.holes(), 1);
+        CHECK_EQ(thread.feed.emptyTicks(), AudioFeed::kPause - 1 - 2);
+    }
+}
+
+void testAudioFeedGivesUp() {
+    using siu::AudioFeed;
+    using Fault = siu::PretendRenderer::Fault;
+
+    // A console that stops playing: the feed waits two seconds for it, with its pieces
+    // where they are, and does not pile up more.
+    {
+        FeedThread thread(0, Fault::Stops);
+        thread.run(siu::PretendRenderer::kStopsAfter + AudioFeed::kStallLimit - 5);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::No);
+        CHECK_EQ(thread.console.waiting(), 3);
+        thread.run(10);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::Stalled);
+        CHECK_EQ(thread.feed.holes(), 0);
+        CHECK(thread.mostWaiting <= AudioFeed::kMostAhead);
+    }
+    // A console that stops for a second and carries on is no reason to give up.
+    {
+        FeedThread thread;
+        thread.run(1000);
+        const uint32_t handed = thread.feed.handed();
+        const uint32_t news = thread.console.news();
+        for (int i = 0; i < AudioFeed::kStallLimit - 1; ++i) CHECK_EQ(thread.feed.step(news, 1, 8), 0);
+        CHECK_EQ(thread.feed.handed(), handed);
+        thread.run(1000);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::No);
+        CHECK_EQ(thread.feed.handed(), handed + 1000);
+    }
+    // A console that takes every piece at once is not playing them. The feed must not go
+    // on rendering sound at one and a half times the speed for nobody to hear.
+    {
+        FeedThread thread(0, Fault::Swallows);
+        thread.run(9);
+        CHECK(thread.feed.measured());
+        thread.run(2 * AudioFeed::kRateWindow);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::TooFast);
+        CHECK_EQ(thread.feed.holes(), 0);
+    }
+    // A count of played pieces that cannot be about this feed's pieces.
+    {
+        AudioFeed feed;
+        CHECK_EQ(feed.step(1, 1, 8), 0);  // one played, none handed over
+        CHECK(feed.gaveUp() == AudioFeed::GaveUp::Unexpected);
+        FeedThread thread;
+        thread.run(1000);
+        CHECK_EQ(thread.feed.step(thread.console.news() - 50, 1, 8), 0);  // the count went back
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::Unexpected);
+    }
+    // What only the caller can notice. The first reason is the one that stays.
+    {
+        FeedThread thread;
+        thread.run(100);
+        thread.feed.giveUp(AudioFeed::GaveUp::NoTicks);
+        thread.feed.giveUp(AudioFeed::GaveUp::Refused);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::NoTicks);
+        const uint32_t handed = thread.feed.handed();
+        thread.run(100);
+        CHECK_EQ(thread.feed.handed(), handed);
+        thread.feed.reset();
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::No);
+        CHECK(!thread.feed.measured());
+        CHECK_EQ(thread.feed.handed(), 0);
+    }
+    // No more than the driver has room for, ever. The feed catches up when there is room.
+    {
+        FeedThread thread;
+        thread.room = 1;
+        thread.run(2000);
+        CHECK_EQ(thread.mostAtOnce, 1);
+        CHECK_EQ(thread.feed.ahead(), 3);
+        CHECK(thread.feed.gaveUp() == AudioFeed::GaveUp::No);
+        const uint32_t empty = thread.console.emptyTicks();
+        thread.run(2000);
+        CHECK_EQ(thread.console.emptyTicks(), empty);
+    }
+    {
+        // One wake-up without room is like one that came a tick late: the spare piece covers it.
+        FeedThread thread;
+        thread.run(1000);
+        thread.room = 0;
+        thread.run(1);
+        CHECK_EQ(thread.lastHanded, 0);
+        thread.room = 8;
+        thread.run(1);
+        CHECK_EQ(thread.lastHanded, 2);
+        thread.run(100);
+        CHECK_EQ(thread.console.emptyTicks(), 0);
+        CHECK_EQ(thread.feed.holes(), 0);
+        // Two in a row are a hole, and the feed knows it.
+        thread.room = 0;
+        thread.run(2);
+        thread.room = 8;
+        thread.run(1);
+        CHECK_EQ(thread.lastHanded, 3);
+        thread.run(100);
+        CHECK_EQ(thread.console.emptyTicks(), 1);
+        CHECK_EQ(thread.feed.emptyTicks(), 1);
+        CHECK_EQ(thread.feed.holes(), 1);
+        CHECK_EQ(thread.countsDiffer, 0);
+        CHECK(thread.mostWaiting <= AudioFeed::kMostAhead);
+    }
+    // Every reason has words for the log, and no two share them.
+    {
+        const AudioFeed::GaveUp reasons[] = {
+            AudioFeed::GaveUp::NoAnswer,   AudioFeed::GaveUp::Unsteady, AudioFeed::GaveUp::TooLate,
+            AudioFeed::GaveUp::Stalled,    AudioFeed::GaveUp::Holes,    AudioFeed::GaveUp::TooFast,
+            AudioFeed::GaveUp::Unexpected, AudioFeed::GaveUp::NoTicks,  AudioFeed::GaveUp::Refused,
+        };
+        CHECK(std::string(siu::describe(AudioFeed::GaveUp::No)).empty());
+        for (AudioFeed::GaveUp reason : reasons) {
+            CHECK(std::strlen(siu::describe(reason)) > 10);
+            for (AudioFeed::GaveUp other : reasons) {
+                if (other != reason) CHECK(std::strcmp(siu::describe(reason), siu::describe(other)) != 0);
+            }
+        }
     }
 }
 
@@ -2329,6 +3005,11 @@ const TestCase kTests[] = {
     {"kits", testKits},
     {"settings", testSettings},
     {"sound card health", testAudioHealth},
+    {"tick clock", testTickClock},
+    {"sound feed measures the console", testAudioFeedMeasures},
+    {"sound feed keeps one piece to spare", testAudioFeedKeepsOneToSpare},
+    {"sound feed counts the holes", testAudioFeedCountsHoles},
+    {"sound feed gives up", testAudioFeedGivesUp},
     {"pet sprites", testPetSprites},
     {"engine idle is silent", testEngineIdleIsSilent},
     {"pad plays sample", testPadPlaysSample},

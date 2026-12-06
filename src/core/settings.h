@@ -6,6 +6,7 @@
 //     switch-it-up settings 1
 //     pet dog
 //     audio-buffer 2048
+//     audio-output buffered
 //
 // Lines the app does not know are skipped, so an older version can read the
 // file of a newer one.
@@ -23,6 +24,11 @@ struct Settings {
     // Frames per buffer for the sound card. The app writes this when the
     // usual size broke up on this device. 0 means the usual size.
     int audioBuffer = 0;
+    // True for "audio-output buffered": the player wants sound to go through
+    // SDL's buffers even where the device can be fed directly. The app never
+    // writes this on its own. It is the way out for a console on which the
+    // direct way plays badly and does not notice.
+    bool audioBuffered = false;
 };
 
 // "dog", "cat" or "neither", the words used in the file and on screen. Empty for Unset.
