@@ -405,9 +405,11 @@ void App::handleButtons(double dt) {
         engine_.setSwing(static_cast<float>(next) / 100.0f);
         toast("swing " + std::to_string(next) + "%");
     }
-    // The plain click opens the sound browser. Not with ZR held: that is the record button, and the browser
+    // The plain click opens the sound browser for the selected pad. Not where no pad is selected: on drift, and in
+    // the mixer while a group fader is picked. Not with ZR held either: that is the record button, and the browser
     // stays shut while it is down.
-    if (input_.pressed(Button::StickR) && !ui.shift && !input_.held(Button::ZR) && ui.module != Module::Drift) {
+    const bool padSelected = ui.module != Module::Drift && !(ui.module == Module::Mixer && ui.mixerBus >= 0);
+    if (input_.pressed(Button::StickR) && !ui.shift && !input_.held(Button::ZR) && padSelected) {
         openSoundBrowser(ui.selectedPad);
     }
 }

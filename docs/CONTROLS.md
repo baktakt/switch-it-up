@@ -215,6 +215,7 @@ The levels are saved with the project.
 | D-pad left / right | Pick a fader |
 | D-pad up / down, X / Y | Louder / softer |
 | A | Play the pad of the picked strip. On `drift`: drone on / off. On `click`: metronome on / off |
+| Right stick click | Open the [sound browser](#sound-browser) for the pad of the picked strip. Nothing happens on a group fader |
 
 | Touch | Action |
 | --- | --- |
