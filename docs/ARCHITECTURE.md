@@ -189,11 +189,18 @@ desktop like the rest of `core`.
   news two ticks old that is three. The spare piece keeps the sound whole
   when the thread wakes up a tick late. Every piece then plays 10 ms after
   it was rendered.
-- **Holes.** The renderer does not say when it ran out of pieces. The feed
-  works that out from the ticks that went by and what it had handed over.
+- **Holes.** The renderer does not say when it ran out of pieces. So the
+  feed keeps books: what it handed over, when, and how many ticks went by
+  since. From those it works out when the renderer had nothing to play.
   Three holes within ten seconds, and it keeps one more piece on the way,
   which costs 5 ms. The renderer holds four pieces for a voice. If the sound
   has holes even then, the feed gives up.
+- **Are the books right?** They rest on a model of the renderer. At every
+  wake-up the feed holds them against the renderer's own count of played
+  pieces. A renderer that has played fewer than the books say went without
+  sound on a tick the books did not see coming, and that is a hole like the
+  others. One piece of difference is let go: news that is a tick older for
+  once looks the same, and takes itself back at the next wake-up.
 - **Giving up.** It also gives up when a piece it handed over is never
   played, when the renderer stops, when the renderer takes pieces faster
   than it can play them (which is what it does with pieces it cannot read),
@@ -205,8 +212,9 @@ desktop like the rest of `core`.
 The log tells what happened, in lines starting with `audio:`: the delay
 that was measured, every change in the number of pieces, the reason for
 giving up, and at the end of a run how many holes, late wake-ups and pauses
-were counted. The line `audio-output buffered` in `settings.txt` keeps the
-app on SDL's way.
+were counted, and how far the renderer's count was from the books: 0 behind
+and 0 ahead on a console that works the way the model says. The line
+`audio-output buffered` in `settings.txt` keeps the app on SDL's way.
 
 By the model of the renderer that all of this is built on, the wait between
 a hit reaching the engine and the renderer playing it is 11 to 38 ms on
@@ -426,6 +434,9 @@ is kept as `pad-sounds.txt.broken` and the pads keep their own sounds.
   thread that wakes up late or is held up halfway, and with a renderer that
   stops, plays nothing or throws pieces away. The feed's count of the ticks
   without sound has to be the model's own count at every single wake-up.
+  Two more renderers do not follow the model: one plays nothing on a tick
+  now and then, and one has news that is a tick older at some wake-ups. The
+  feed has to find the first out and must not mind the second.
 - `switch-it-up --tour <dir>` drives the real app with scripted input and
   saves a picture of every screen. With `SDL_VIDEODRIVER=dummy` and
   `SDL_AUDIODRIVER=dummy` it needs neither a display nor a sound card. CI
@@ -445,9 +456,9 @@ is kept as `pad-sounds.txt.broken` and the pads keep their own sounds.
   takes the place of the real one, in real time. Nothing is heard, the model
   throws the sound away, but the log shows what the console's log would.
   `pretend:stale`, `pretend:staler`, `pretend:deaf`, `pretend:stops`,
-  `pretend:swallows`, `pretend:hiccups`, `pretend:stutters` and
-  `pretend:refuses` make the model misbehave in the ways listed in
-  `platform_desktop.cpp`.
+  `pretend:swallows`, `pretend:skips`, `pretend:wavers`, `pretend:hiccups`,
+  `pretend:stutters` and `pretend:refuses` make the model misbehave in the
+  ways listed in `platform_desktop.cpp`.
 
 ## Switch specifics
 

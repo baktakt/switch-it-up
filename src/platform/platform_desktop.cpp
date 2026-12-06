@@ -306,6 +306,8 @@ void audioThreadStarted() {}  // SDL has already asked the system for an audio t
 //   SIU_DIRECT_AUDIO=pretend:deaf       it never plays a piece
 //   SIU_DIRECT_AUDIO=pretend:stops      it plays for three seconds and then no more
 //   SIU_DIRECT_AUDIO=pretend:swallows   it takes every piece at once and plays none
+//   SIU_DIRECT_AUDIO=pretend:skips      it plays nothing on a tick now and then, whatever it has
+//   SIU_DIRECT_AUDIO=pretend:wavers     its news is a tick older at some ticks and not at others
 //   SIU_DIRECT_AUDIO=pretend:hiccups    the feeding thread is held up for two ticks, twice a second
 //   SIU_DIRECT_AUDIO=pretend:stutters   the same for three ticks
 //   SIU_DIRECT_AUDIO=pretend:refuses    it cannot be set up
@@ -353,6 +355,8 @@ bool directAudioOpen(std::string& problem) {
                                         kind == "deaf"       ? Fault::Deaf
                                         : kind == "stops"    ? Fault::Stops
                                         : kind == "swallows" ? Fault::Swallows
+                                        : kind == "skips"    ? Fault::Skips
+                                        : kind == "wavers"   ? Fault::Wavers
                                                              : Fault::None);
     pretence.holdUpTicks = kind == "hiccups" ? 2 : kind == "stutters" ? 3 : 0;
     pretence.start = Pretence::Clock::now();

@@ -55,12 +55,14 @@ public:
         int newsDelay = 0;          // ticks until the system tells that a piece was played, the longest seen...
         int shortestNewsDelay = 0;  // ...and the shortest
         int ahead = 0;              // pieces kept on their way
-        uint32_t holes = 0;         // times the system ran out of sound
-        uint32_t emptyTicks = 0;    // ticks it had nothing to play, all holes together
+        uint32_t holes = 0;         // times the system ran out of sound, or played none for another reason
+        uint32_t emptyTicks = 0;    // ticks without sound, all holes together
         uint32_t lateWakes = 0;     // times the thread woke up a tick or more late...
         int latestWake = 0;         // ...and the worst of them, in ticks
         uint32_t pauses = 0;        // times the app was away
         uint32_t raised = 0;        // times a piece more was put on the way
+        uint32_t behind = 0;        // pieces the system had not played when the feed's books say it should have...
+        uint32_t early = 0;         // ...and pieces it had played sooner than they allow: 0 and 0 if all is as assumed
         uint32_t slowTurns = 0;     // times the pieces were handed over a tick or more after the wake-up
         double longestTurn = 0.0;   // the longest that rendering and handing over ever took, in seconds
     };
@@ -111,6 +113,8 @@ private:
         kLatestWake,
         kPauses,
         kRaised,
+        kBehind,
+        kEarly,
         kSlowTurns,
         kLongestTurnMicros,
         kSharedCount

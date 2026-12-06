@@ -63,6 +63,9 @@ void AudioFeed::reset(uint32_t playedSoFar) {
     added_ = 0;
     late_ = 0;
     dry_ = ~0u;
+    deficit_ = 0;
+    deficitFloor_ = 0;
+    unexplainedLast_ = false;
     lastPlayed_ = playedSoFar;
     stalled_ = 0;
     windowTicks_ = 0;
@@ -74,6 +77,8 @@ void AudioFeed::reset(uint32_t playedSoFar) {
     latestWake_ = 0;
     pauses_ = 0;
     raised_ = 0;
+    behind_ = 0;
+    early_ = 0;
     holeAt_[0] = holeAt_[1] = holeAt_[2] = 0;
     holesAtRaise_ = 0;
 }
@@ -105,32 +110,63 @@ int AudioFeed::step(uint32_t played, int ticks, int room) {
 
     if (!measured()) return measure(inFlight, ticks, room);
 
-    // Every tick since the latest hand-over took a piece, if there was one. The ticks before
-    // that hand-over arrived, should it have been late, had what was there before it. The
-    // ticks after it had what was left of that, and the new pieces.
+    // The books. Every tick since the latest hand-over took a piece, if there was one. The
+    // ticks before that hand-over arrived, should it have been late, had what was there
+    // before it. The ticks after it had what was left of that, and the new pieces.
     const int late = std::min(late_, ticks);
     const int left = std::max(0, before_ - late);
     const int empty = std::max(0, late - before_) + std::max(0, ticks - late - (left + added_));
+    const int expected = std::max(0, left + added_ - (ticks - late));  // what the system should have left
     // Which of the latest ticks went without: the news does not cover those ticks yet, and
     // only a tick that had a piece has taken one.
     for (int tick = std::max(1, ticks - kMostAhead + 1); tick <= ticks; ++tick) {
         const bool dry = tick <= late ? tick > before_ : tick - late > left + added_;
         dry_ = (dry_ << 1) | (dry ? 1u : 0u);
     }
+    // What the system has left by its own count. Of the pieces that seem to be on their way,
+    // the latest newsDelay_ - 1 ticks have taken one each without the news saying so yet,
+    // unless they went without.
+    int taken = 0;
+    for (int tick = 0; tick < newsDelay_ - 1; ++tick) taken += (dry_ >> tick) & 1u ? 0 : 1;
+    const int has = inFlight - taken;
 
     if (ticks >= kPause) {
-        // The app was in the background or the console asleep: nobody heard that.
+        // The app was in the background or the console asleep: nobody heard that, and what
+        // the system did in the meantime is not in the books. They start again from its count.
         ++pauses_;
+        deficit_ = 0;
+        deficitFloor_ = 0;
+        unexplainedLast_ = false;
     } else {
         if (ticks > 1) {
             ++lateWakes_;
             latestWake_ = std::max(latestWake_, ticks - 1);
         }
-        if (empty > 0) {
-            emptyTicks_ += static_cast<uint32_t>(empty);
-            noteHole();
-            if (gaveUp_ != GaveUp::No) return 0;
+        // The system's count against the books. More pieces left than the books say: on some
+        // tick it played nothing, though by the books it had a piece to play. Fewer: it has
+        // played one before the books say it could have.
+        const int off = has - expected;
+        if (off > 0) {
+            behind_ += static_cast<uint32_t>(off);
+        } else {
+            early_ += static_cast<uint32_t>(-off);
         }
+        deficit_ += off;
+        deficitFloor_ = std::min(deficitFloor_, deficit_);
+        // News that is a tick older for once looks like a piece behind, and takes itself back
+        // at the next wake-up. So one piece behind is let go, and every further one is a tick
+        // without sound that the books did not see coming.
+        const int unexplained = std::max(0, deficit_ - deficitFloor_ - kBooksSlack);
+        if (unexplained > 0) deficitFloor_ = deficit_ - kBooksSlack;
+        if (empty + unexplained > 0) {
+            emptyTicks_ += static_cast<uint32_t>(empty + unexplained);
+            // A system that stands still for a while makes one hole, however many wake-ups it lasts.
+            if (empty > 0 || !unexplainedLast_) {
+                noteHole();
+                if (gaveUp_ != GaveUp::No) return 0;
+            }
+        }
+        unexplainedLast_ = unexplained > 0;
     }
 
     // A system that takes nothing while pieces are waiting for it is not playing at all.
@@ -161,12 +197,8 @@ int AudioFeed::step(uint32_t played, int ticks, int room) {
     }
 
     handed_ += static_cast<uint32_t>(add);
-    // What the system really has. Of the pieces that seem to be on their way, the latest
-    // newsDelay_ - 1 ticks have taken one each without the news saying so yet, unless
-    // they went without.
-    int taken = 0;
-    for (int tick = 0; tick < newsDelay_ - 1; ++tick) taken += (dry_ >> tick) & 1u ? 0 : 1;
-    before_ = std::max(0, inFlight - taken);
+    // The books go on from what the system says it has.
+    before_ = std::max(0, has);
     added_ = add;
     late_ = 0;
     return add;
@@ -207,6 +239,9 @@ int AudioFeed::measure(int inFlight, int ticks, int room) {
     added_ = add;
     late_ = 0;
     dry_ = ~0u;
+    deficit_ = 0;
+    deficitFloor_ = 0;
+    unexplainedLast_ = false;
     windowTicks_ = 0;
     windowHanded_ = add;
     return add;

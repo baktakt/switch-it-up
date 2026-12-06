@@ -102,6 +102,8 @@ AudioOutput::DirectState AudioOutput::directState() const {
     state.latestWake = static_cast<int>(shared_[kLatestWake].load());
     state.pauses = shared_[kPauses].load();
     state.raised = shared_[kRaised].load();
+    state.behind = shared_[kBehind].load();
+    state.early = shared_[kEarly].load();
     state.slowTurns = shared_[kSlowTurns].load();
     state.longestTurn = static_cast<double>(shared_[kLongestTurnMicros].load()) / 1e6;
     return state;
@@ -231,6 +233,8 @@ void AudioOutput::publish(uint32_t slowTurns, uint64_t longestTurn) {
     shared_[kLatestWake].store(static_cast<uint32_t>(feed_.latestWake()));
     shared_[kPauses].store(feed_.pauses());
     shared_[kRaised].store(feed_.raised());
+    shared_[kBehind].store(feed_.behind());
+    shared_[kEarly].store(feed_.early());
     shared_[kSlowTurns].store(slowTurns);
     shared_[kLongestTurnMicros].store(static_cast<uint32_t>(std::min<uint64_t>(longestTurn / 1000, 0xFFFFFFFFu)));
     // Last, so that whoever sees it has the numbers that led to it.

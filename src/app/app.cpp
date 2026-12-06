@@ -387,6 +387,9 @@ void App::logDirectAudio(const AudioOutput::DirectState& state) {
         "%d ticks), %u pauses, %u slow turns (the longest %.1f ms)",
         state.ahead, state.holes, state.emptyTicks, state.lateWakes, state.latestWake, state.pauses, state.slowTurns,
         state.longestTurn * 1000.0);
+    // Whether the system works the way the feed assumes: 0 and 0 if it does.
+    logLine("audio: direct, the system's count of played pieces was %u behind what the feed expected and %u ahead",
+            state.behind, state.early);
 }
 
 // Follows the direct way: what it found out goes to the log, and when it does

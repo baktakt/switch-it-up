@@ -24,17 +24,22 @@ public:
         Deaf,      // takes pieces and never plays one
         Stops,     // plays for kStopsAfter ticks and then no more
         Swallows,  // "plays" all it has at every tick: what a renderer does with pieces it cannot read
+        Skips,     // plays nothing at every kSkipsEvery-th tick, whatever it has
+        Wavers,    // its news is a tick older than usual at some ticks, no telling which
     };
     static constexpr int kMostStale = 4;
     static constexpr int kStopsAfter = 600;
+    static constexpr int kSkipsEvery = 150;
 
     // `staleness`: how many ticks older than in the model above the news is.
     // `countFrom`: what its count of played pieces starts at.
-    explicit PretendRenderer(int staleness = 0, Fault fault = Fault::None, uint32_t countFrom = 0)
+    // `chance`: where the dice of Fault::Wavers start.
+    explicit PretendRenderer(int staleness = 0, Fault fault = Fault::None, uint32_t countFrom = 0, uint32_t chance = 1)
         : staleness_(std::max(0, std::min(staleness, kMostStale))),
           fault_(fault),
           played_(countFrom),
-          news_(countFrom) {
+          news_(countFrom),
+          chance_(chance) {
         for (uint32_t& past : past_) past = countFrom;
     }
 
@@ -42,12 +47,18 @@ public:
     void tick() {
         for (int i = kMostStale; i > 0; --i) past_[i] = past_[i - 1];
         past_[0] = played_;
-        news_ = past_[staleness_];
+        int stale = staleness_;
+        if (fault_ == Fault::Wavers && stale < kMostStale) {
+            chance_ = chance_ * 1664525u + 1013904223u;
+            stale += static_cast<int>((chance_ >> 16) & 1u);
+        }
+        news_ = past_[stale];
 
         waiting_ += arriving_;
         arriving_ = 0;
-        const bool plays = fault_ == Fault::None || fault_ == Fault::Swallows ||
-                           (fault_ == Fault::Stops && ticks_ < static_cast<uint64_t>(kStopsAfter));
+        bool plays = fault_ != Fault::Deaf;
+        if (fault_ == Fault::Stops && ticks_ >= static_cast<uint64_t>(kStopsAfter)) plays = false;
+        if (fault_ == Fault::Skips && ticks_ % static_cast<uint64_t>(kSkipsEvery) == kSkipsEvery - 1u) plays = false;
         if (plays && waiting_ > 0) {
             const int take = fault_ == Fault::Swallows ? waiting_ : 1;
             for (int i = 0; i < take; ++i) {
@@ -98,6 +109,7 @@ private:
     uint64_t ticks_ = 0;
     uint32_t played_;
     uint32_t news_;
+    uint32_t chance_;
     uint32_t past_[kMostStale + 1];  // what had been played at the latest ticks, the newest first
     int waiting_ = 0;                // pieces it knows about
     int arriving_ = 0;               // pieces handed over since the latest tick
