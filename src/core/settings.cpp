@@ -1,7 +1,9 @@
 #include "core/settings.h"
 
+#include <cstdlib>
 #include <sstream>
 
+#include "core/audio_health.h"
 #include "core/files.h"
 
 namespace siu {
@@ -25,6 +27,7 @@ const char* petName(Pet pet) {
 std::string serializeSettings(const Settings& settings) {
     std::string text = std::string(kHeader) + " 1\n";
     if (settings.pet != Pet::Unset) text += std::string("pet ") + petName(settings.pet) + "\n";
+    if (validAudioBuffer(settings.audioBuffer)) text += "audio-buffer " + std::to_string(settings.audioBuffer) + "\n";
     return text;
 }
 
@@ -41,6 +44,14 @@ bool parseSettings(Settings& settings, const std::string& text) {
         if (key == "pet") {
             for (Pet pet : kPets) {
                 if (value == petName(pet)) settings.pet = pet;
+            }
+        } else if (key == "audio-buffer") {
+            // Only sizes the app itself would pick: anything else falls back to the usual one.
+            char* end = nullptr;
+            const long frames = std::strtol(value.c_str(), &end, 10);
+            if (end != value.c_str() && *end == '\0' && frames >= kMinAudioBuffer && frames <= kMaxAudioBuffer &&
+                validAudioBuffer(static_cast<int>(frames))) {
+                settings.audioBuffer = static_cast<int>(frames);
             }
         }
     }

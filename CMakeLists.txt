@@ -33,11 +33,13 @@ endif()
 # Core: engine, sequencer, kits and file formats. No platform dependencies.
 # ---------------------------------------------------------------------------
 add_library(siu_core STATIC
+    src/core/audio_health.cpp
     src/core/drift.cpp
     src/core/engine.cpp
     src/core/files.cpp
     src/core/kits.cpp
     src/core/library.cpp
+    src/core/limiter.cpp
     src/core/log.cpp
     src/core/project.cpp
     src/core/settings.cpp
@@ -64,7 +66,7 @@ if(SIU_BUILD_TOOLS)
     if(SIU_NETWORK)
         find_package(PkgConfig)
         if(PkgConfig_FOUND)
-            pkg_check_modules(SIU_TOOL_CURL IMPORTED_TARGET libcurl)
+            pkg_check_modules(SIU_TOOL_CURL QUIET IMPORTED_TARGET libcurl)
         endif()
         if(SIU_TOOL_CURL_FOUND)
             find_package(Threads REQUIRED)

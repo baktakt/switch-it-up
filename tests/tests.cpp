@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
@@ -15,11 +16,13 @@
 #include "app/input.h"
 #include "app/pet_sprites.h"
 #include "app/sound_library.h"
+#include "core/audio_health.h"
 #include "core/drift.h"
 #include "core/engine.h"
 #include "core/files.h"
 #include "core/kits.h"
 #include "core/library.h"
+#include "core/limiter.h"
 #include "core/log.h"
 #include "core/project.h"
 #include "core/settings.h"
@@ -53,14 +56,31 @@ int checks = 0;
     } while (0)
 
 using siu::Engine;
+using siu::Limiter;
 using siu::Sample;
 using siu::Step;
+
+// What the engine hands out is this many frames behind its clock: the limiter
+// at the end of the mix needs that time. A pad hit on frame 0 is heard here.
+const int kLate = Engine::kLatencyFrames;
 
 Sample makeTone(int frames, float level = 0.5f, int channels = 1) {
     Sample sample;
     sample.name = "test";
     sample.channels = channels;
     sample.data.assign(static_cast<size_t>(frames * channels), level);
+    return sample;
+}
+
+// One steady note, mono. It starts at zero, on its way up.
+Sample makeSine(int frames, float hertz, float level) {
+    Sample sample;
+    sample.name = "sine";
+    sample.data.resize(static_cast<size_t>(frames));
+    for (int i = 0; i < frames; ++i) {
+        const double phase = 2.0 * 3.14159265358979323846 * hertz * i / siu::kSampleRate;
+        sample.data[static_cast<size_t>(i)] = level * static_cast<float>(std::sin(phase));
+    }
     return sample;
 }
 
@@ -305,15 +325,171 @@ void testSettings() {
     CHECK(!siu::parseSettings(settings, ""));
     CHECK(settings.pet == Pet::Unset);
 
+    // The sound buffer a device needed: kept next to the mascot, and only sizes the app would pick itself.
+    CHECK(settings.audioBuffer == 0);
+    CHECK(siu::serializeSettings(settings).find("audio-buffer") == std::string::npos);
+    for (int frames : {256, 512, 1024, 2048, 4096}) {
+        settings.pet = Pet::Cat;
+        settings.audioBuffer = frames;
+        siu::Settings read;
+        CHECK(siu::parseSettings(read, siu::serializeSettings(settings)));
+        CHECK_EQ(read.audioBuffer, frames);
+        CHECK(read.pet == Pet::Cat);
+    }
+    for (const char* odd : {"0", "-1024", "1000", "128", "8192", "4294968320", "1024x", "loud", ""}) {
+        CHECK(
+            siu::parseSettings(settings, std::string("switch-it-up settings 1\npet dog\naudio-buffer ") + odd + "\n"));
+        CHECK_EQ(settings.audioBuffer, 0);
+        CHECK(settings.pet == Pet::Dog);
+    }
+    settings.audioBuffer = 1000;  // never written: a file must not hold a size the app would refuse
+    CHECK(siu::serializeSettings(settings).find("audio-buffer") == std::string::npos);
+    settings.audioBuffer = 0;
+
     const std::string path = "siu-test-settings.txt";
     settings.pet = Pet::Dog;
+    settings.audioBuffer = 2048;
     CHECK(siu::saveSettings(settings, path));
     siu::Settings loaded;
     CHECK(siu::loadSettings(loaded, path));
     CHECK(loaded.pet == Pet::Dog);
+    CHECK_EQ(loaded.audioBuffer, 2048);
     std::remove(path.c_str());
     CHECK(!siu::loadSettings(loaded, path));
     CHECK(loaded.pet == Pet::Unset);
+    CHECK_EQ(loaded.audioBuffer, 0);
+}
+
+// A sound card for AudioHealth: it asks for `buffer` frames at a time and takes `share` of real
+// time, while the app looks 60 times a second, as it does once per frame. `jitter` moves every
+// request by up to that many seconds, the way a busy device does.
+struct CardModel {
+    double clock = 0.0;        // the app's time
+    double nextRequest = 0.0;  // when the card asks next
+    uint64_t asked = 0;        // frames asked for so far
+    uint64_t markFrames = 0;   // the latest request: frames asked for before it...
+    double markTime = 0.0;     // ...and when it came
+    bool any = false;
+    uint32_t noise = 12345;
+
+    // Runs for `seconds` and returns how many times the alarm was raised.
+    int run(siu::AudioHealth& health, double share, double seconds, int buffer = 1024, double jitter = 0.0) {
+        int alarms = 0;
+        const double period = buffer / (share * siu::kSampleRate);
+        if (nextRequest < clock) nextRequest = clock;
+        for (const double end = clock + seconds; clock < end; clock += 1.0 / 60.0) {
+            while (nextRequest <= clock) {
+                noise = noise * 1664525u + 1013904223u;
+                markFrames = asked;
+                markTime = nextRequest + jitter * (static_cast<double>(noise >> 8) / 16777216.0);
+                any = true;
+                asked += static_cast<uint64_t>(buffer);
+                nextRequest += period;
+            }
+            if (any && health.update(markFrames, markTime, clock)) ++alarms;
+        }
+        return alarms;
+    }
+};
+
+void testAudioHealth() {
+    using siu::AudioHealth;
+    CHECK(siu::validAudioBuffer(256) && siu::validAudioBuffer(1024) && siu::validAudioBuffer(4096));
+    CHECK(!siu::validAudioBuffer(0) && !siu::validAudioBuffer(128) && !siu::validAudioBuffer(1000) &&
+          !siu::validAudioBuffer(8192) && !siu::validAudioBuffer(-1024));
+
+    // A healthy card: an hour without an alarm and a share of 1, whatever the buffer size,
+    // also when its requests come up to 5 ms late (the console's renderer ticks every 5 ms).
+    for (int buffer : {256, 512, 1024, 2048, 4096}) {
+        for (double jitter : {0.0, 0.005}) {
+            AudioHealth health;
+            CardModel card;
+            card.clock = 100.0;
+            CHECK_EQ(card.run(health, 1.0, 3600.0, buffer, jitter), 0);
+            CHECK(health.windows() > 1500);
+            CHECK_EQ(health.shortWindows(), 0);
+            CHECK(health.lowestShare() > 0.995 && health.latestShare() < 1.005);
+        }
+    }
+    // A card whose clock is a little off is still healthy.
+    for (double share : {0.995, 1.005}) {
+        AudioHealth health;
+        CardModel card;
+        CHECK_EQ(card.run(health, share, 600.0, 1024, 0.005), 0);
+    }
+
+    // What 512 frames do on the console, by the model of its driver: 85% of real time.
+    // The alarm comes after the first window, which is not judged, and three short ones.
+    {
+        AudioHealth health;
+        CardModel card;
+        card.clock = 5.0;
+        card.asked = 12345;
+        CHECK_EQ(card.run(health, 0.853, 7.9, 512), 0);
+        CHECK_EQ(card.run(health, 0.853, 0.3, 512), 1);
+        CHECK(health.latestShare() > 0.84 && health.latestShare() < 0.87);
+        CHECK(health.lowestShare() < 0.87);
+        CHECK_EQ(health.shortWindows(), 3);
+        // It keeps saying so for as long as it lasts, once for every three windows.
+        CHECK_EQ(card.run(health, 0.853, 12.2, 512), 2);
+        // After the card was opened again with a larger buffer everything starts over.
+        health.reset();
+        CHECK_EQ(health.windows(), 0);
+        CHECK(health.lowestShare() == 1.0);
+        CHECK_EQ(card.run(health, 1.0, 60.0, 1024), 0);
+        CHECK_EQ(health.shortWindows(), 0);
+    }
+
+    // A few late buffers a second are enough: 2% short, also with the largest buffer.
+    for (int buffer : {512, 4096}) {
+        AudioHealth health;
+        CardModel card;
+        CHECK_EQ(card.run(health, 0.98, 8.5, buffer), 1);
+    }
+
+    // One bad moment is not a reason to change anything: a second and a half at half speed
+    // touches two windows at most, and then all is fine again.
+    {
+        AudioHealth health;
+        CardModel card;
+        CHECK_EQ(card.run(health, 1.0, 10.0), 0);
+        for (int moment = 0; moment < 5; ++moment) {
+            CHECK_EQ(card.run(health, 0.5, 1.5), 0);
+            CHECK_EQ(card.run(health, 1.0, 10.0 + moment * 0.37), 0);
+        }
+        CHECK(health.shortWindows() >= 5 && health.shortWindows() <= 10);
+        CHECK(health.lowestShare() < 0.9);
+    }
+
+    // The console sleeps, or the app stands still while it loads a file: the clock runs on,
+    // the card asks for nothing, and none of that is the card's fault.
+    {
+        AudioHealth health;
+        CardModel card;
+        CHECK_EQ(card.run(health, 1.0, 5.0), 0);
+        for (int nap = 0; nap < 10; ++nap) {
+            card.clock += 1.0 + nap * 3.0;  // from a second to half a minute
+            CHECK_EQ(card.run(health, 1.0, 1.7), 0);
+        }
+        CHECK_EQ(health.shortWindows(), 0);
+        CHECK_EQ(card.run(health, 1.0, 30.0), 0);
+        CHECK_EQ(health.shortWindows(), 0);
+    }
+
+    // A counter or a clock that starts again is no alarm either.
+    {
+        AudioHealth health;
+        CardModel card;
+        card.clock = 50.0;
+        card.asked = 1000000;
+        CHECK_EQ(card.run(health, 1.0, 5.0), 0);
+        card.asked = 0;
+        CHECK_EQ(card.run(health, 1.0, 5.0), 0);
+        card.clock = 1.0;
+        card.nextRequest = 1.0;
+        CHECK_EQ(card.run(health, 1.0, 9.0), 0);
+        CHECK_EQ(health.shortWindows(), 0);
+    }
 }
 
 // The mascots are drawn as rows of letters: a row that is too short or a
@@ -351,19 +527,23 @@ void testPadPlaysSample() {
     const Sample tone = makeTone(100, 0.5f);
     engine->setPadSample(3, &tone);
     engine->triggerPad(3, 1.0f);
-    std::vector<float> out(200 * 2);
-    engine->render(out.data(), 200);
-    CHECK(out[0] > 0.1f);  // sounds from the first frame
-    CHECK(out[2 * 50] > 0.1f);
-    CHECK(out[2 * 150] == 0.0f);                              // and stops when the sample ends
-    CHECK(std::fabs(out[2 * 50] - out[2 * 50 + 1]) < 1e-6f);  // centred by default
+    const int frames = kLate + 200;
+    std::vector<float> out(static_cast<size_t>(frames) * 2);
+    engine->render(out.data(), frames);
+    CHECK(out[2 * (kLate - 1)] == 0.0f);  // nothing comes out early
+    CHECK(out[2 * kLate] > 0.1f);         // the pad sounds from its first frame
+    CHECK(out[2 * (kLate + 50)] > 0.1f);
+    CHECK(out[2 * (kLate + 150)] == 0.0f);                                        // and stops when the sample ends
+    CHECK(std::fabs(out[2 * (kLate + 50)] - out[2 * (kLate + 50) + 1]) < 1e-6f);  // centred by default
     CHECK_EQ(engine->padTriggerCount(3), 1);
     CHECK_EQ(engine->activeVoices(), 0);
 
     // An empty pad makes no sound and does not count as a trigger
     engine->triggerPad(4, 1.0f);
-    engine->render(out.data(), 200);
-    CHECK(out[0] == 0.0f);
+    engine->render(out.data(), frames);
+    bool silent = true;
+    for (float v : out) silent = silent && v == 0.0f;
+    CHECK(silent);
     CHECK_EQ(engine->padTriggerCount(4), 0);
 }
 
@@ -371,23 +551,25 @@ void testVelocityPanAndPitch() {
     auto engine = std::make_unique<Engine>();
     const Sample tone = makeTone(1000, 0.5f);
     engine->setPadSample(0, &tone);
-    std::vector<float> out(64 * 2);
+    const int frames = kLate + 64;
+    const size_t at = static_cast<size_t>(kLate + 32) * 2;  // 32 frames into the sound
+    std::vector<float> out(static_cast<size_t>(frames) * 2);
 
     engine->triggerPad(0, 1.0f);
-    engine->render(out.data(), 64);
-    const float loud = out[2 * 32];
+    engine->render(out.data(), frames);
+    const float loud = out[at];
     renderFrames(*engine, 2000);
     engine->triggerPad(0, 0.5f);
-    engine->render(out.data(), 64);
-    const float soft = out[2 * 32];
+    engine->render(out.data(), frames);
+    const float soft = out[at];
     CHECK(soft > 0.0f && soft < loud * 0.5f);
     renderFrames(*engine, 2000);
 
     engine->setPadPan(0, -1.0f);
     engine->triggerPad(0, 1.0f);
-    engine->render(out.data(), 64);
-    CHECK(out[2 * 32] > 0.1f);
-    CHECK(std::fabs(out[2 * 32 + 1]) < 1e-4f);
+    engine->render(out.data(), frames);
+    CHECK(out[at] > 0.1f);
+    CHECK(std::fabs(out[at + 1]) < 1e-4f);
     renderFrames(*engine, 2000);
     engine->setPadPan(0, 0.0f);
 
@@ -396,8 +578,8 @@ void testVelocityPanAndPitch() {
     engine->triggerPad(0, 1.0f);
     std::vector<float> longer(800 * 2);
     engine->render(longer.data(), 800);
-    CHECK(longer[2 * 400] > 0.1f);
-    CHECK(longer[2 * 600] == 0.0f);
+    CHECK(longer[2 * (kLate + 400)] > 0.1f);
+    CHECK(longer[2 * (kLate + 600)] == 0.0f);
 
     // A 24 kHz sample is stretched to twice as many output frames
     Sample half = makeTone(100, 0.5f);
@@ -405,8 +587,8 @@ void testVelocityPanAndPitch() {
     engine->setPadSample(1, &half);
     engine->triggerPad(1, 1.0f);
     engine->render(longer.data(), 800);
-    CHECK(longer[2 * 150] > 0.1f);
-    CHECK(longer[2 * 250] == 0.0f);
+    CHECK(longer[2 * (kLate + 150)] > 0.1f);
+    CHECK(longer[2 * (kLate + 250)] == 0.0f);
 }
 
 void testStereoSample() {
@@ -419,11 +601,13 @@ void testStereoSample() {
     }
     engine->setPadSample(0, &stereo);
     engine->triggerPad(0, 1.0f);
-    std::vector<float> out(64 * 2);
-    engine->render(out.data(), 64);
-    CHECK(out[2 * 10] > 0.0f);
-    CHECK(out[2 * 10 + 1] < 0.0f);
-    CHECK(std::fabs(out[2 * 10] + 2.0f * out[2 * 10 + 1]) < 1e-5f);
+    const int frames = kLate + 64;
+    const size_t at = static_cast<size_t>(kLate + 10) * 2;
+    std::vector<float> out(static_cast<size_t>(frames) * 2);
+    engine->render(out.data(), frames);
+    CHECK(out[at] > 0.0f);
+    CHECK(out[at + 1] < 0.0f);
+    CHECK(std::fabs(out[at] + 2.0f * out[at + 1]) < 1e-5f);
 }
 
 void testSequencerTiming() {
@@ -611,8 +795,8 @@ void testStepPitchAndVelocity() {
     engine->play();
     std::vector<float> out(800 * 2);
     engine->render(out.data(), 800);
-    CHECK(out[2 * 400] > 0.1f);
-    CHECK(out[2 * 600] == 0.0f);  // an octave up: over after 500 frames
+    CHECK(out[2 * (kLate + 400)] > 0.1f);
+    CHECK(out[2 * (kLate + 600)] == 0.0f);  // an octave up: over after 500 frames
     CHECK(std::fabs(engine->padTriggerVelocity(0) - 1.0f) < 1e-6f);
 
     // Values are clamped to what the engine supports
@@ -668,9 +852,305 @@ void testLimiter() {
     engine->render(out.data(), 4800);
     float peak = 0.0f;
     for (float v : out) peak = std::max(peak, std::fabs(v));
-    CHECK(peak > 0.5f);
-    CHECK(peak <= 0.93f);
-    CHECK(engine->peakLevel() <= 0.93f);
+    CHECK(peak > 0.9f);  // sixteen pads at once are as loud as it gets
+    CHECK(peak <= Limiter::kCeiling);
+    CHECK(engine->peakLevel() <= Limiter::kCeiling);
+}
+
+// A bass note that is too loud must come out as the same note, only quieter.
+// A limiter that turns each frame down as it arrives flattens the top of every
+// wave instead: about 1.5% of what you then hear was never in the sound.
+void testLoudBassKeepsItsShape() {
+    auto engine = std::make_unique<Engine>();
+    const Sample bass = makeSine(siu::kSampleRate, 55.0f, 1.0f);
+    engine->setPadSample(0, &bass);
+    engine->setPadLevel(0, siu::kMaxMixLevel);
+    engine->setBusLevel(siu::Bus::Main, siu::kMaxMixLevel);
+    renderFrames(*engine, siu::kSampleRate / 2);  // the faders glide to where they were put
+    engine->triggerPad(0, 1.0f);
+    const int frames = siu::kSampleRate;
+    std::vector<float> out(static_cast<size_t>(frames) * 2);
+    engine->render(out.data(), frames);
+
+    // From a tenth of a second in, to a tenth before the end: the note at rest.
+    const int from = siu::kSampleRate / 10, to = frames - siu::kSampleRate / 10;
+    double outTimesIn = 0.0, inTimesIn = 0.0;
+    float peak = 0.0f;
+    for (int i = from; i < to; ++i) {
+        const double in = bass.data[static_cast<size_t>(i - kLate)];
+        outTimesIn += out[static_cast<size_t>(i) * 2] * in;
+        inTimesIn += in * in;
+        peak = std::max(peak, std::fabs(out[static_cast<size_t>(i) * 2]));
+    }
+    const double gain = outTimesIn / inTimesIn;  // the one volume that fits best
+    double error = 0.0;
+    for (int i = from; i < to; ++i) {
+        const double in = bass.data[static_cast<size_t>(i - kLate)];
+        const double d = out[static_cast<size_t>(i) * 2] - gain * in;
+        error += d * d;
+    }
+    const double bent = std::sqrt(error / (gain * gain * inTimesIn));
+    if (bent >= 1e-4) std::printf("  the note is bent by %.4f%%\n", bent * 100.0);
+    CHECK(bent < 1e-4);                                 // less than a hundredth of a percent is not the note
+    CHECK(peak > 0.919f && peak <= Limiter::kCeiling);  // and it is as loud as the ceiling allows
+}
+
+// ---- The limiter on its own --------------------------------------------------------
+
+// A stream through the limiter one frame at a time, so the gain of every
+// frame can be looked at as well.
+struct Limited {
+    std::vector<float> out;
+    std::vector<float> gain;
+};
+
+Limited limitFrames(Limiter& limiter, const std::vector<float>& in) {
+    Limited limited;
+    limited.out = in;
+    limited.gain.resize(in.size() / 2);
+    for (size_t frame = 0; frame < limited.gain.size(); ++frame) {
+        limiter.process(&limited.out[frame * 2], 1);
+        limited.gain[frame] = limiter.gain();
+    }
+    return limited;
+}
+
+// What must hold for every stream, however loud:
+//  * no frame comes out above the ceiling,
+//  * the gain is down before a loud frame is played, not after it,
+//  * what comes out is what went in kLookahead frames earlier times that gain:
+//    the limiter turns the volume, it never cuts the top off a wave,
+//  * and the gain never jumps: from 1 to 0 it would need half the lookahead.
+struct LimiterFaults {
+    int tooLoud = 0;
+    int late = 0;
+    int bent = 0;
+    int jumps = 0;
+    float lowestGain = 1.0f;
+};
+
+LimiterFaults examine(const std::vector<float>& in, const Limited& limited) {
+    LimiterFaults faults;
+    const size_t delay = static_cast<size_t>(Limiter::kLookahead);
+    const float fastest = 2.0f / Limiter::kLookahead + 1e-6f;
+    for (size_t frame = 0; frame < limited.gain.size(); ++frame) {
+        const float gain = limited.gain[frame];
+        faults.lowestGain = std::min(faults.lowestGain, gain);
+        if (!(gain > 0.0f && gain <= 1.0f)) ++faults.jumps;
+        if (frame > 0 && std::fabs(gain - limited.gain[frame - 1]) > fastest) ++faults.jumps;
+        for (size_t channel = 0; channel < 2; ++channel) {
+            const float out = limited.out[frame * 2 + channel];
+            const float went = frame >= delay ? in[(frame - delay) * 2 + channel] : 0.0f;
+            if (!(std::fabs(out) <= Limiter::kCeiling)) ++faults.tooLoud;
+            if (std::fabs(went) * gain > Limiter::kCeiling * (1.0f + 1e-6f)) ++faults.late;
+            if (std::fabs(out - went * gain) > 1e-6f) ++faults.bent;
+        }
+    }
+    return faults;
+}
+
+// A stream made to trouble a limiter: silence, noise, sudden steps, single
+// spikes and swelling notes, from a whisper to two thousand times too loud.
+// The same stream every time.
+std::vector<float> troublesomeStream(int frames) {
+    std::vector<float> stream(static_cast<size_t>(frames) * 2, 0.0f);
+    uint32_t seed = 20261206u;
+    auto random = [&seed]() {  // 0 up to, not including, 1
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<float>(seed >> 8) / 16777216.0f;
+    };
+    int at = 0;
+    while (at < frames) {
+        const int kind = static_cast<int>(random() * 6.0f);
+        const int length = 1 + static_cast<int>(random() * random() * 4000.0f);
+        float level = random() * 2.0f;  // mostly around the ceiling
+        if (random() < 0.2f) level *= 20.0f;
+        if (random() < 0.05f) level *= 50.0f;
+        const float hertz = 20.0f * std::pow(1000.0f, random());  // 20 Hz to 20 kHz
+        const float side = random();                              // how much of it the right channel gets, upside down
+        for (int i = 0; i < length && at < frames; ++i, ++at) {
+            const float wave = std::sin(6.2831853f * hertz * static_cast<float>(i) / siu::kSampleRate);
+            float value = 0.0f;
+            switch (kind) {
+                case 0: break;                                            // silence
+                case 1: value = level * (random() * 2.0f - 1.0f); break;  // noise
+                case 2: value = level; break;                             // a step up and, at its end, down
+                case 3: value = i == 0 ? level : 0.0f; break;             // one spike
+                case 4: value = level * wave; break;                      // a note
+                default: value = level * wave * static_cast<float>(i) / length; break;  // a swelling note
+            }
+            stream[static_cast<size_t>(at) * 2] = value;
+            stream[static_cast<size_t>(at) * 2 + 1] = -value * side;
+        }
+    }
+    return stream;
+}
+
+void testLimiterLeavesQuietSoundAlone() {
+    Limiter limiter;
+    const int frames = 20000;
+    std::vector<float> in(static_cast<size_t>(frames) * 2);
+    uint32_t seed = 7u;
+    for (float& v : in) {
+        seed = seed * 1664525u + 1013904223u;
+        v = Limiter::kCeiling * (static_cast<float>(seed >> 8) / 8388608.0f - 1.0f);  // noise right up to the ceiling
+    }
+    in[2 * 5000] = Limiter::kCeiling;  // and a few frames exactly on it
+    in[2 * 5001 + 1] = -Limiter::kCeiling;
+    const Limited limited = limitFrames(limiter, in);
+    bool same = true, unity = true;
+    for (size_t frame = 0; frame < static_cast<size_t>(frames); ++frame) {
+        unity = unity && limited.gain[frame] == 1.0f;
+        for (size_t channel = 0; channel < 2; ++channel) {
+            const float went = frame >= static_cast<size_t>(kLate) ? in[(frame - kLate) * 2 + channel] : 0.0f;
+            same = same && limited.out[frame * 2 + channel] == went;
+        }
+    }
+    CHECK(unity);  // the gain never moved
+    CHECK(same);   // and every frame came out as it went in, kLookahead frames later
+    CHECK_EQ(Engine::kLatencyFrames, Limiter::kLookahead);
+}
+
+void testLimiterHoldsEveryStream() {
+    Limiter limiter;
+    const int frames = 20 * siu::kSampleRate;
+    std::vector<float> in = troublesomeStream(frames);
+    const Limited limited = limitFrames(limiter, in);
+    const LimiterFaults faults = examine(in, limited);
+    if (faults.tooLoud + faults.late + faults.bent + faults.jumps > 0) {
+        std::printf("  %d frames too loud, %d turned down too late, %d bent, %d jumps of the gain\n", faults.tooLoud,
+                    faults.late, faults.bent, faults.jumps);
+    }
+    CHECK_EQ(faults.tooLoud, 0);
+    CHECK_EQ(faults.late, 0);
+    CHECK_EQ(faults.bent, 0);
+    CHECK_EQ(faults.jumps, 0);
+    CHECK(faults.lowestGain < 0.001f);  // the stream did ask a lot
+
+    // The same stream in blocks of any size comes out the same, bit for bit
+    Limiter inBlocks;
+    std::vector<float> blocks = in;
+    const int sizes[] = {1, 7, 64, 512, 333, 4096, 2};
+    int done = 0;
+    for (int turn = 0; done < frames; ++turn) {
+        const int block = std::min(sizes[turn % 7], frames - done);
+        inBlocks.process(&blocks[static_cast<size_t>(done) * 2], block);
+        done += block;
+    }
+    CHECK(blocks == limited.out);
+
+    // After twenty seconds of that, quiet sound passes untouched again: nothing has built up inside
+    std::vector<float> quiet(static_cast<size_t>(3 * siu::kSampleRate) * 2);
+    for (size_t i = 0; i < quiet.size(); ++i) quiet[i] = 0.5f * std::sin(0.01f * static_cast<float>(i));
+    const Limited after = limitFrames(limiter, quiet);
+    bool same = true;
+    for (size_t frame = 2 * siu::kSampleRate; frame < after.gain.size(); ++frame) {
+        same = same && after.gain[frame] == 1.0f && after.out[frame * 2] == quiet[(frame - kLate) * 2] &&
+               after.out[frame * 2 + 1] == quiet[(frame - kLate) * 2 + 1];
+    }
+    CHECK(same);
+}
+
+// A bass note twice as loud as the ceiling allows. Its waves are 9 ms apart:
+// the gain must stay where it is from one to the next, or the note is bent.
+void testLimiterKeepsBassSteady() {
+    Limiter limiter;
+    const int frames = siu::kSampleRate;
+    const Sample note = makeSine(frames, 55.0f, 2.0f);
+    std::vector<float> in(static_cast<size_t>(frames) * 2);
+    for (int i = 0; i < frames; ++i)
+        in[static_cast<size_t>(i) * 2] = in[static_cast<size_t>(i) * 2 + 1] = note.data[static_cast<size_t>(i)];
+    const Limited limited = limitFrames(limiter, in);
+    float lowest = 1.0f, highest = 0.0f, peak = 0.0f;
+    for (size_t frame = siu::kSampleRate / 10; frame < limited.gain.size(); ++frame) {
+        lowest = std::min(lowest, limited.gain[frame]);
+        highest = std::max(highest, limited.gain[frame]);
+        peak = std::max(peak, std::fabs(limited.out[frame * 2]));
+    }
+    CHECK(highest - lowest < 1e-5f);                              // the gain stands still
+    CHECK(std::fabs(lowest - Limiter::kCeiling / 2.0f) < 1e-4f);  // at half, which is what the note needs
+    CHECK(peak > 0.9199f && peak <= Limiter::kCeiling);           // so the note is as loud as it may be
+    const LimiterFaults faults = examine(in, limited);
+    CHECK_EQ(faults.tooLoud + faults.late + faults.bent + faults.jumps, 0);
+}
+
+// One loud hit in a quiet stream: the gain goes down before the hit is
+// played, stays down for the hold, and then comes all the way back.
+void testLimiterHoldsAndLetsGo() {
+    Limiter limiter;
+    const int start = 4800, length = 480;  // a hit of 10 ms, a tenth of a second in
+    const int frames = start + length + 3 * siu::kSampleRate;
+    const Sample quiet = makeSine(frames, 220.0f, 0.25f);
+    const Sample loud = makeSine(length, 1000.0f, 3.0f);  // its waves peak every 24 frames, first on frame 12
+    std::vector<float> in(static_cast<size_t>(frames) * 2);
+    for (int i = 0; i < frames; ++i) {
+        const bool hitting = i >= start && i < start + length;
+        const float value = hitting ? loud.data[static_cast<size_t>(i - start)] : quiet.data[static_cast<size_t>(i)];
+        in[static_cast<size_t>(i) * 2] = in[static_cast<size_t>(i) * 2 + 1] = value;
+    }
+    const Limited limited = limitFrames(limiter, in);
+    const std::vector<float>& gain = limited.gain;
+    const float down = Limiter::kCeiling / 3.0f;               // the gain the hit needs
+    const size_t played = static_cast<size_t>(start + kLate);  // the frame on which the hit starts to come out
+    const size_t lastPeak = played + 468;                      // the frame on which its last wave top comes out
+    const size_t free = lastPeak + Limiter::kHold;             // the first frame after the hold
+
+    CHECK(gain[static_cast<size_t>(start)] == 1.0f);  // nothing happens before the hit is heard of
+    bool falling = true, steady = true, rising = true;
+    for (size_t frame = static_cast<size_t>(start); frame <= played + 12; ++frame)
+        falling = falling && gain[frame] <= gain[frame - 1];
+    for (size_t frame = played + 12; frame < free; ++frame)
+        steady = steady && gain[frame] <= down * 1.0001f && gain[frame] >= down * 0.999f;
+    for (size_t frame = free; frame < gain.size(); ++frame) rising = rising && gain[frame] >= gain[frame - 1];
+    CHECK(falling);              // down in one smooth move while the hit is on its way out
+    CHECK(gain[played] < 1.0f);  // which has begun before its first frame is played
+    CHECK(steady);               // there in time for the first wave top, and held until after the last
+    CHECK(rising);               // then only up
+    CHECK(gain[free + siu::kSampleRate / 10] > 0.7f);  // most of the way after a tenth of a second
+    CHECK(gain[free + siu::kSampleRate / 2] > 0.99f);  // as good as back after half a second
+    CHECK(gain[free + 2 * siu::kSampleRate] == 1.0f);  // and back for good: not a hair below
+    const LimiterFaults faults = examine(in, limited);
+    CHECK_EQ(faults.tooLoud + faults.late + faults.bent + faults.jumps, 0);
+}
+
+// Numbers that are not numbers, and numbers no sound has: the limiter stays
+// under the ceiling, stays finite, and is itself again afterwards.
+void testLimiterSurvivesNonsense() {
+    Limiter limiter;
+    std::vector<float> in = troublesomeStream(siu::kSampleRate);
+    const float nonsense[] = {std::numeric_limits<float>::quiet_NaN(),
+                              std::numeric_limits<float>::infinity(),
+                              -std::numeric_limits<float>::infinity(),
+                              std::numeric_limits<float>::max(),
+                              -std::numeric_limits<float>::max(),
+                              1e30f,
+                              -1e30f,
+                              std::numeric_limits<float>::denorm_min(),
+                              -0.0f};
+    for (size_t i = 0; i < in.size(); i += 997) in[i] = nonsense[(i / 997) % 9];
+    std::vector<float> out = in;
+    limiter.process(out.data(), static_cast<int>(out.size() / 2));
+    bool held = true;
+    for (float v : out) held = held && std::isfinite(v) && std::fabs(v) <= Limiter::kCeiling;
+    CHECK(held);
+    CHECK(std::isfinite(limiter.gain()) && limiter.gain() > 0.0f && limiter.gain() <= 1.0f);
+
+    std::vector<float> quiet(static_cast<size_t>(3 * siu::kSampleRate) * 2, 0.25f);
+    const Limited after = limitFrames(limiter, quiet);
+    CHECK(after.gain.back() == 1.0f);
+    CHECK(after.out[after.out.size() - 1] == 0.25f && after.out[after.out.size() - 2] == 0.25f);
+
+    // reset() forgets what is in the delay as well
+    std::vector<float> loud(2 * 2000, 5.0f);
+    limiter.process(loud.data(), 2000);
+    CHECK(limiter.gain() < 0.2f);
+    limiter.reset();
+    CHECK(limiter.gain() == 1.0f);
+    std::vector<float> silence(2 * 200, 0.0f);
+    limiter.process(silence.data(), 200);
+    bool silent = true;
+    for (float v : silence) silent = silent && v == 0.0f;
+    CHECK(silent);
 }
 
 void testMetronome() {
@@ -1848,6 +2328,7 @@ const TestCase kTests[] = {
     {"wav rejects bad input", testWavRejectsBadInput},
     {"kits", testKits},
     {"settings", testSettings},
+    {"sound card health", testAudioHealth},
     {"pet sprites", testPetSprites},
     {"engine idle is silent", testEngineIdleIsSilent},
     {"pad plays sample", testPadPlaysSample},
@@ -1862,6 +2343,12 @@ const TestCase kTests[] = {
     {"step pitch and velocity", testStepPitchAndVelocity},
     {"voice limit and choke", testVoiceLimitAndChoke},
     {"limiter", testLimiter},
+    {"loud bass keeps its shape", testLoudBassKeepsItsShape},
+    {"limiter leaves quiet sound alone", testLimiterLeavesQuietSoundAlone},
+    {"limiter holds every stream", testLimiterHoldsEveryStream},
+    {"limiter keeps bass steady", testLimiterKeepsBassSteady},
+    {"limiter holds and lets go", testLimiterHoldsAndLetsGo},
+    {"limiter survives nonsense", testLimiterSurvivesNonsense},
     {"metronome", testMetronome},
     {"odd numbers are ignored", testOddNumbersAreIgnored},
     {"project round trip", testProjectRoundTrip},

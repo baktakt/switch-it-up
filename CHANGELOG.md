@@ -54,8 +54,29 @@ round of testing on real consoles.
   meters. Faders glide, so moving one never clicks. Levels are saved with
   the project.
 
+### Fixed
+
+- Distorted sound on the console. The app handed the console's sound system
+  buffers of 512 frames, which is less than it can take without running dry,
+  so it played many short gaps a second. The buffers are 1024 frames now,
+  the audio thread no longer has the lowest priority, and the app measures
+  whether the sound card keeps up: if it does not, it enlarges the buffers
+  by itself, says so, and remembers the size in `settings.txt`.
+- The limiter cut the top off every wave that was too loud. That added
+  about 1.5 % of distortion to a loud bass note and flattened the loudest
+  hits of a full beat. It now looks 2 ms ahead and turns the volume down
+  smoothly before a loud moment, holds it there for 20 ms and lets it come
+  back gently. A loud note comes out as the same note, only quieter.
+- The desktop build stopped with `X Error of failed request: BadValue ...
+  GLX` on Linux computers whose graphics driver cannot start. The app now
+  finds that out before it draws and draws in software there.
+- `cmake` no longer prints a line that looks like an error when libcurl is
+  not installed. It says what is missing, what that means and how to get it.
+
 ### Changed
 
+- The sound of the engine arrives 2 ms later than before: the time the
+  limiter needs to see a loud moment coming.
 - `-` now walks through four screens: pads, sequencer, drift and mixer.
 - `Engine::setPadGain` and `Engine::setMasterGain` are replaced by fader
   levels: `setPadLevel` and `setBusLevel`.

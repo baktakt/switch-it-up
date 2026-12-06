@@ -20,6 +20,7 @@
 
 #include "core/config.h"
 #include "core/drift.h"
+#include "core/limiter.h"
 #include "core/sample.h"
 #include "core/spsc_queue.h"
 
@@ -117,6 +118,10 @@ public:
     // Fills `frames` frames of interleaved stereo float audio at kSampleRate.
     void render(float* out, int frames);
 
+    // What render() hands out is this many frames behind the clock: the time
+    // the limiter needs to see a loud moment coming.
+    static constexpr int kLatencyFrames = Limiter::kLookahead;
+
 private:
     struct Pad {
         std::atomic<const Sample*> sample{nullptr};
@@ -199,7 +204,7 @@ private:
     double position_ = 0.0;  // position in the bar, in steps
     int nextStep_ = 0;
     uint64_t clock_ = 0;  // counts started voices, used to find the oldest one
-    float limiterEnvelope_ = 0.0f;
+    Limiter limiter_;
     std::array<float, kNumBuses> busGains_;  // the bus faders, gliding towards their settings
 
     // Scratch for one chunk of rendering, so every bus can have its own fader.

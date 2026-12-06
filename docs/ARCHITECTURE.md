@@ -88,8 +88,7 @@ oldest voice has to make room, the old sound fades over 3 ms in a spare slot
 instead of stopping dead, which would click.
 
 Each voice reads its sample with linear interpolation, so pitch is just a
-playback rate. The sum of all voices goes through a limiter that reacts at
-once and recovers over roughly 140 ms.
+playback rate.
 
 ## The mixer
 
@@ -98,7 +97,8 @@ on top: drums (all voices), drift (the ambient machine), click (the
 metronome) and main. A fader is a whole number from 0 to 10, stored as an
 atomic, and `mixGain` turns it into a gain on a square curve: 8 plays a
 sound as it is, 4 is about -12 dB, 10 about +4 dB, 0 is silent. The main
-fader at 8 is a gain of 0.8, which leaves room before the limiter.
+fader at 8 is a gain of 0.8, which leaves room before the limiter: one sound
+alone never reaches it.
 
 `Engine::render` mixes each bus in chunks of up to 256 frames into a scratch
 buffer of its own, then adds it to the output through the bus fader, so
@@ -107,6 +107,57 @@ its new gain over about 10 ms, frame by frame, so pulling a fader while a
 sound plays does not click (the test `fader glides` checks this). After its
 fader every bus publishes its peak, which the meters on the mixer screen
 show.
+
+## The limiter
+
+Several sounds at once are often louder than a sound card can play: a beat
+with a bass under it easily peaks at twice the ceiling. The last thing in
+`Engine::render` is therefore a limiter (`core/limiter.h`) that keeps every
+frame under 0.92, whatever comes in.
+
+It must not do that by turning each frame down as it arrives. That cuts the
+top off every wave that is too loud, and on a bass note about 1.5 % of what
+you then hear was never played. The limiter knows what is coming instead: it
+holds the mix back by 96 frames (2 ms) and uses that time.
+
+- The gain goes down in a smooth curve that is complete when the loud frame
+  is played.
+- It stays down for 20 ms after a peak. The wave tops of a bass note are
+  closer together than that, so the gain stands still from one to the next
+  instead of following every wave.
+- Then it comes back over a few tenths of a second.
+
+What comes out is always what went in, times a gain that moves gently. The
+tests `limiter holds every stream` and `loud bass keeps its shape` check
+that, and that no frame ever passes the ceiling. The price is that
+everything `Engine::render` hands out is `Engine::kLatencyFrames` late.
+
+With the faders at 8 a full beat is 7 to 9 dB over the ceiling on its
+loudest hits, so the limiter works on every one of them and the beat sounds
+pressed together. That is a choice of level, not a fault: with the main
+fader at 6 the same beat barely touches the limiter.
+
+## From the engine to the sound card
+
+`app/audio_output.cpp` opens an SDL audio device at 48 kHz, 16 bit stereo.
+SDL's audio thread calls back for every buffer and the callback has the
+engine render it.
+
+How many frames a buffer holds is the platform's choice
+(`platform::audioBufferFrames`): 512 on the desktop, 1024 on the Switch.
+Small buffers mean little delay between a press and its sound. But a sound
+card that is handed buffers too small for it runs dry between them and plays
+gaps, many times a second, and that does not sound like gaps: it sounds
+distorted.
+
+So the app measures (`core/audio_health.h`). Every callback notes when it
+was asked and how many frames the engine had rendered by then. Once a frame
+the UI thread compares the two, over windows of two seconds. A healthy sound
+card takes 48000 frames a second. One that takes less than 98.5 % of that,
+three windows in a row, is running dry: the app then opens the device again
+with buffers twice as large, says so on the screen, and keeps the size in
+`settings.txt` (`audio-buffer 2048`) so the next start begins there. The
+log has a line for each of these steps, all starting with `audio:`.
 
 ## Drift, the ambient machine
 
@@ -284,10 +335,12 @@ and replaces the old file only when the new one is complete, so a full card
 never leaves half a project behind. If the app is cut off between those two
 steps, the next start finishes the job.
 
-**Settings** (`core/settings.h`) hold what belongs to the player and not to
-a beat, for now the mascot they picked. They live in `settings.txt` next to
-the project, are written the same safe way, and are read once at the start.
-A missing file means a first start: the app asks for a mascot.
+**Settings** (`core/settings.h`) hold what belongs to the player and the
+device and not to a beat: the mascot they picked and, if the app had to
+enlarge them, the size of the sound buffers. They live in `settings.txt`
+next to the project, are written the same safe way, and are read once at
+the start. A file without a mascot means a first start: the app asks for
+one.
 
 **WAV files** go through a parser of our own (`core/wav.cpp`) that accepts
 8, 16, 24 and 32 bit PCM and 32 and 64 bit float, checks every size it reads
@@ -312,12 +365,28 @@ is kept as `pad-sounds.txt.broken` and the pads keep their own sounds.
   runs it on every change and keeps the pictures, and the screenshots in the
   README come from it.
 
+## Desktop specifics
+
+- On Linux the app first lets a copy of itself try to draw with the graphics
+  card (`platform_desktop.cpp`). Where the graphics driver cannot start, SDL
+  gets no error back: the X library prints `X Error of failed request` and
+  ends the program. If the copy ends like that, the app draws in software
+  and keeps SDL away from the driver. That is slower, but everything works.
+
 ## Switch specifics
 
 - Buttons and touch are read straight from libnx (`padUpdate`,
   `hidGetTouchScreenStates`). SDL's joystick subsystem is not started.
 - Sound goes through SDL's audio device, which sits on the system's audio
-  renderer, at 48 kHz, 16 bit stereo, 512 frames per buffer.
+  renderer, at 48 kHz, 16 bit stereo, 1024 frames per buffer. SDL's driver
+  hands the renderer one buffer at a time and waits until it is told that
+  the buffer plays. The renderer works in steps of 240 frames and that news
+  arrives two steps late, so a buffer has to last longer than three steps,
+  720 frames, or the renderer runs dry before the next one is there. With
+  512 frames the sound broke up on real consoles.
+- SDL gives its audio thread the lowest priority there is on this platform.
+  The callback raises it when it first runs (`platform::audioThreadStarted`),
+  so that drawing and downloads cannot hold the sound up.
 - `appletGetAppletType` tells the app whether it has the full memory of the
   console. In applet mode it loads fewer of your samples.
 - The network is libcurl from devkitPro (`switch-curl`), which uses the
