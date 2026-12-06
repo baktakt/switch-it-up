@@ -41,7 +41,7 @@ jobs:
           SDL_AUDIODRIVER: dummy
         run: |
           ./build/desktop/switch-it-up --tour tour --data tour-data
-          test "$(ls tour/*.bmp | wc -l)" -eq 14
+          test "$(ls tour/*.bmp | wc -l)" -eq 16
 
       - name: Keep the pictures of the tour
         uses: actions/upload-artifact@v7
