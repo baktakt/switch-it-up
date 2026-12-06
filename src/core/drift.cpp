@@ -24,11 +24,21 @@ const Scale kScales[kNumScales] = {
 
 const char* const kKeyNames[12] = {"c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b"};
 
+// The order is what project files store: add new sounds at the end.
+enum DroneSound : int { Warm, Hollow, Organ, Shimmer, Pure };
+enum BellSound : int { Bell, Glass, Mallet, Pluck, Drop };
+const char* const kDroneSoundNames[kNumDroneSounds] = {"warm", "hollow", "organ", "shimmer", "pure"};
+const char* const kBellSoundNames[kNumBellSounds] = {"bell", "glass", "mallet", "pluck", "drop"};
+
 }  // namespace
 
 const Scale& scale(int index) { return kScales[std::max(0, std::min(kNumScales - 1, index))]; }
 
 const char* keyName(int key) { return kKeyNames[((key % 12) + 12) % 12]; }
+
+const char* droneSoundName(int index) { return kDroneSoundNames[std::max(0, std::min(kNumDroneSounds - 1, index))]; }
+
+const char* bellSoundName(int index) { return kBellSoundNames[std::max(0, std::min(kNumBellSounds - 1, index))]; }
 
 int rungCount(int scaleIndex) { return 2 * scale(scaleIndex).count + 1; }
 
@@ -156,6 +166,12 @@ void Drift::setSparkle(int sparkle) { sparkle_.store(clampInt(sparkle, 0, kMaxLe
 int Drift::sparkle() const { return sparkle_.load(); }
 void Drift::setHaze(int haze) { haze_.store(clampInt(haze, 0, kMaxLevel)); }
 int Drift::haze() const { return haze_.load(); }
+void Drift::setDroneSound(int index) {
+    droneSound_.store(((index % kNumDroneSounds) + kNumDroneSounds) % kNumDroneSounds);
+}
+int Drift::droneSound() const { return droneSound_.load(); }
+void Drift::setBellSound(int index) { bellSound_.store(((index % kNumBellSounds) + kNumBellSounds) % kNumBellSounds); }
+int Drift::bellSound() const { return bellSound_.load(); }
 
 void Drift::playRung(int rung, float velocity, float pan) {
     if (rung < 0 || rung >= kMaxRungs || !std::isfinite(velocity) || !std::isfinite(pan)) return;
@@ -214,17 +230,55 @@ void Drift::startBell(int rung, float velocity, float pan) {
     }
 
     const float hz = noteToHz(static_cast<float>(note));
-    const float gain = std::pow(velocity, 1.5f) * 0.3f;
+    const float gain = std::pow(velocity, 1.5f);
     const float angle = (pan + 1.0f) * 0.25f * kPi;
+    // Seconds until a note has faded by 60 dB, and until `index` has fallen to a third.
+    const auto fadeIn = [](float seconds) { return std::exp(-6.9f / (seconds * kSampleRate)); };
+    const auto settleIn = [](float seconds) { return std::exp(-1.0f / (seconds * kSampleRate)); };
+    // High notes get less of the bending: its overtones would fold back as noise.
+    const float tame = std::min(1.0f, 1800.0f / hz);
 
     BellVoice& bell = *slot;
     // A voice that is stolen keeps its phase, which avoids a click.
+    bell.sound = clampInt(bellSound_.load(std::memory_order_relaxed), 0, kNumBellSounds - 1);
     bell.carrierStep = hz / kSampleRate;
-    bell.modulatorStep = 2.0f * hz / kSampleRate;
-    bell.amp = gain;
-    bell.ampDecay = std::exp(-6.9f / (3.2f * kSampleRate));  // fades by 60 dB in about 3 s
-    bell.index = 1.6f + 1.2f * velocity;
-    bell.indexDecay = std::exp(-1.0f / (0.35f * kSampleRate));
+    switch (bell.sound) {
+        case Glass:  // overtones that are not in tune with the note: thin and glassy
+            bell.modulatorStep = 3.53f * hz / kSampleRate;
+            bell.amp = gain * 0.3f;
+            bell.ampDecay = fadeIn(2.6f);
+            bell.index = (1.0f + 0.8f * velocity) * tame;
+            bell.indexDecay = settleIn(0.7f);
+            break;
+        case Mallet:  // a knock of wood, then almost a pure tone
+            bell.modulatorStep = 4.0f * hz / kSampleRate;
+            bell.amp = gain * 0.4f;
+            bell.ampDecay = fadeIn(1.3f);
+            bell.index = (1.3f + 1.0f * velocity) * tame;
+            bell.indexDecay = settleIn(0.04f);
+            break;
+        case Pluck:  // a string: bright when it is picked, dull soon after
+            bell.modulatorStep = 0.0f;
+            bell.amp = gain * 0.42f;
+            bell.ampDecay = fadeIn(1.9f);
+            bell.index = 3.0f + 9.0f * velocity;  // how far above the note the filter starts
+            bell.indexDecay = settleIn(0.16f);
+            break;
+        case Drop:  // a drop of water: falls onto its note and is gone
+            bell.modulatorStep = 0.0f;
+            bell.amp = gain * 0.5f;
+            bell.ampDecay = fadeIn(0.7f);
+            bell.index = 0.45f + 0.3f * velocity;  // how far above the note it starts
+            bell.indexDecay = settleIn(0.03f);
+            break;
+        default:  // the bell
+            bell.modulatorStep = 2.0f * hz / kSampleRate;
+            bell.amp = gain * 0.3f;
+            bell.ampDecay = fadeIn(3.2f);
+            bell.index = 1.6f + 1.2f * velocity;
+            bell.indexDecay = settleIn(0.35f);
+            break;
+    }
     bell.attack = bell.active ? std::min(bell.attack, 1.0f) : 0.0f;
     bell.gainLeft = std::cos(angle) * 1.41421356f;
     bell.gainRight = std::sin(angle) * 1.41421356f;
@@ -293,7 +347,7 @@ void Drift::updateFireflies(float seconds) {
     }
 }
 
-void Drift::renderDrone(float* left, float* right, int frames, float gain) {
+void Drift::renderDrone(float* left, float* right, int frames, float gainStart, float gainEnd) {
     const Scale& s = drift::scale(scale_.load(std::memory_order_relaxed));
     const int root = droneRoot(key_.load(std::memory_order_relaxed), octave_.load(std::memory_order_relaxed));
     const int targets[kDroneVoices] = {root, root + fifthOf(s), root + 12, root + 12 + s.semitones[2]};
@@ -302,6 +356,12 @@ void Drift::renderDrone(float* left, float* right, int frames, float gain) {
     const float seconds = static_cast<float>(frames) / kSampleRate;
     const float glide = 1.0f - std::exp(-seconds / 0.7f);
     const float voiceGains[kDroneVoices] = {0.34f, 0.26f, 0.22f, 0.16f};
+    const int sound = droneSoundNow_;
+    const float gainStep = (gainEnd - gainStart) / static_cast<float>(frames);
+    // The same height of wave is not the same loudness: these even the sounds out.
+    static const float kLoudness[kNumDroneSounds] = {1.0f, 1.0f, 0.93f, 0.77f, 0.83f};
+    // The sine an octave under the root. Every sound has it, some need less.
+    static const float kSub[kNumDroneSounds] = {0.6f, 0.6f, 0.5f, 0.45f, 0.5f};
 
     for (int v = 0; v < kDroneVoices; ++v) {
         DroneVoice& voice = drone_[static_cast<size_t>(v)];
@@ -329,9 +389,15 @@ void Drift::renderDrone(float* left, float* right, int frames, float gain) {
         const float hz = noteToHz(voice.note);
         const float detune = 1.0f + 0.0035f * (0.6f + motion) * (1.0f + 0.3f * lfoSlow);
         const float stepA = hz * detune / kSampleRate;
-        const float stepB = hz / detune / kSampleRate;
+        // Shimmer bends wave A with a wave an octave up, which is a hair flat so the colour keeps turning.
+        const float stepB = (sound == Shimmer ? 2.0f : 1.0f) * hz / detune / kSampleRate;
         const float stepSub = hz * 0.5f / kSampleRate;
-        const float amp = gain * voiceGains[v] * (1.0f + 0.3f * motion * lfoSlow);
+        const float bend = (0.35f + 1.5f * tone) * (1.0f + 0.35f * motion * lfo) * 0.159f;  // shimmer only, in turns
+        // Organ and pure are made of sines, which a filter cannot brighten: tone adds their high partials instead.
+        const float pipes = 0.2f * std::max(0.0f, tone - 0.3f);
+        const float octaves = 0.3f * tone;
+        const float sub = kSub[sound];  // a soft sub under the root, for the lowest voice only
+        const float amp = voiceGains[v] * kLoudness[sound] * (1.0f + 0.3f * motion * lfoSlow);
         const float angle = (voice.pan + 1.0f) * 0.25f * kPi;
         const float gainLeft = amp * std::cos(angle) * 1.41421356f;
         const float gainRight = amp * std::sin(angle) * 1.41421356f;
@@ -339,8 +405,31 @@ void Drift::renderDrone(float* left, float* right, int frames, float gain) {
         float phaseA = voice.phaseA, phaseB = voice.phaseB, phaseSub = voice.phaseSub;
         float ic1 = voice.low, ic2 = voice.band;
         for (int i = 0; i < frames; ++i) {
-            float input = 0.5f * (saw(phaseA, stepA) + saw(phaseB, stepB));
-            if (v == 0) input += 0.6f * sine(phaseSub);  // a soft sub under the root
+            float input;
+            switch (sound) {
+                case Hollow: {
+                    // Two square waves, each made of a saw minus the same saw half a turn on.
+                    const float halfA = phaseA + 0.5f - (phaseA >= 0.5f ? 1.0f : 0.0f);
+                    const float halfB = phaseB + 0.5f - (phaseB >= 0.5f ? 1.0f : 0.0f);
+                    input = 0.3f * (saw(phaseA, stepA) - saw(halfA, stepA) + saw(phaseB, stepB) - saw(halfB, stepB));
+                    break;
+                }
+                case Organ:
+                    // Pipes: the note, its octave, the fifth above that and two octaves, a second rank
+                    // beside it, and two small high pipes that tone pulls out.
+                    input = 0.5f * sine(phaseA) + 0.28f * sine(2.0f * phaseA) + 0.16f * sine(3.0f * phaseA) +
+                            0.1f * sine(4.0f * phaseA) + 0.22f * sine(phaseB) +
+                            pipes * (sine(6.0f * phaseA) + 0.6f * sine(8.0f * phaseB));
+                    break;
+                case Shimmer: input = 0.8f * sine(wrap(phaseA + bend * sine(phaseB))); break;
+                case Pure:
+                    // Sines only. Tone adds the octaves above the note, which are sines too.
+                    input = 0.75f * sine(phaseA) + 0.25f * sine(phaseB) +
+                            octaves * (sine(2.0f * phaseB) + 0.4f * sine(4.0f * phaseA));
+                    break;
+                default: input = 0.5f * (saw(phaseA, stepA) + saw(phaseB, stepB)); break;
+            }
+            if (v == 0) input += sub * sine(phaseSub);
             phaseA += stepA;
             phaseA -= phaseA >= 1.0f ? 1.0f : 0.0f;
             phaseB += stepB;
@@ -355,8 +444,9 @@ void Drift::renderDrone(float* left, float* right, int frames, float gain) {
             ic1 = 2.0f * v1 - ic1;
             ic2 = 2.0f * v2 - ic2;
 
-            left[i] += v2 * gainLeft;
-            right[i] += v2 * gainRight;
+            const float gain = gainStart + gainStep * static_cast<float>(i);
+            left[i] += v2 * gainLeft * gain;
+            right[i] += v2 * gainRight * gain;
         }
         voice.phaseA = phaseA;
         voice.phaseB = phaseB;
@@ -370,19 +460,52 @@ void Drift::renderBells(float* left, float* right, int frames) {
     for (BellVoice& bell : bells_) {
         if (!bell.active) continue;
         const float attackStep = 1.0f / (0.004f * kSampleRate);
-        for (int i = 0; i < frames; ++i) {
-            const float modulation = sine(bell.modulator) * bell.index;
-            const float value = sine(wrap(bell.carrier + modulation * 0.159f)) * bell.amp * bell.attack;
-            left[i] += value * bell.gainLeft;
-            right[i] += value * bell.gainRight;
+        if (bell.sound == Pluck) {
+            // A saw behind a low-pass that starts far above the note and sinks towards it.
+            const float perMultiple = kTwoPi * bell.carrierStep;
+            for (int i = 0; i < frames; ++i) {
+                const float open = std::min(0.9f, perMultiple * (1.5f + bell.index));
+                bell.filter += open * (saw(bell.carrier, bell.carrierStep) - bell.filter);
+                const float value = bell.filter * bell.amp * bell.attack;
+                left[i] += value * bell.gainLeft;
+                right[i] += value * bell.gainRight;
 
-            bell.carrier += bell.carrierStep;
-            bell.carrier -= bell.carrier >= 1.0f ? 1.0f : 0.0f;
-            bell.modulator += bell.modulatorStep;
-            bell.modulator -= bell.modulator >= 1.0f ? 1.0f : 0.0f;
-            bell.attack = std::min(1.0f, bell.attack + attackStep);
-            bell.amp *= bell.ampDecay;
-            bell.index *= bell.indexDecay;
+                bell.carrier += bell.carrierStep;
+                bell.carrier -= bell.carrier >= 1.0f ? 1.0f : 0.0f;
+                bell.attack = std::min(1.0f, bell.attack + attackStep);
+                bell.amp *= bell.ampDecay;
+                bell.index *= bell.indexDecay;
+            }
+            if (std::fabs(bell.filter) < 1e-15f) bell.filter = 0.0f;
+        } else if (bell.sound == Drop) {
+            // A sine that starts above its note and falls onto it within a blink.
+            for (int i = 0; i < frames; ++i) {
+                const float value = sine(bell.carrier) * bell.amp * bell.attack;
+                left[i] += value * bell.gainLeft;
+                right[i] += value * bell.gainRight;
+
+                bell.carrier += bell.carrierStep * (1.0f + bell.index);
+                bell.carrier -= bell.carrier >= 1.0f ? 1.0f : 0.0f;
+                bell.attack = std::min(1.0f, bell.attack + attackStep);
+                bell.amp *= bell.ampDecay;
+                bell.index *= bell.indexDecay;
+            }
+        } else {
+            // Bell, glass and mallet: one sine bends another, less and less as the note rings.
+            for (int i = 0; i < frames; ++i) {
+                const float modulation = sine(bell.modulator) * bell.index;
+                const float value = sine(wrap(bell.carrier + modulation * 0.159f)) * bell.amp * bell.attack;
+                left[i] += value * bell.gainLeft;
+                right[i] += value * bell.gainRight;
+
+                bell.carrier += bell.carrierStep;
+                bell.carrier -= bell.carrier >= 1.0f ? 1.0f : 0.0f;
+                bell.modulator += bell.modulatorStep;
+                bell.modulator -= bell.modulator >= 1.0f ? 1.0f : 0.0f;
+                bell.attack = std::min(1.0f, bell.attack + attackStep);
+                bell.amp *= bell.ampDecay;
+                bell.index *= bell.indexDecay;
+            }
         }
         if (bell.amp < 1e-4f) bell.active = false;
     }
@@ -489,15 +612,30 @@ void Drift::render(float* out, int frames) {
     while (done < frames) {
         const int count = std::min(kChunk, frames - done);
         const float seconds = static_cast<float>(count) / kSampleRate;
+        const bool silent = fade_ <= 0.0f;  // asked before the fade moves: the drone made no sound until now
         // Fade in over about three seconds, out over about four.
         fade_ += ((on ? 1.0f : 0.0f) - fade_) * (1.0f - std::exp(-seconds / (on ? 1.0f : 1.4f)));
         if (!on && fade_ < 1e-4f) fade_ = 0.0f;
 
         updateFireflies(seconds);
 
+        // Another drone sound was chosen: the drone dips to silence in about
+        // 30 ms, swaps, and comes back, which is quicker than a click is loud.
+        const int wantedSound = clampInt(droneSound_.load(std::memory_order_relaxed), 0, kNumDroneSounds - 1);
+        if (silent) {
+            droneSoundNow_ = wantedSound;  // nothing to hide the swap from
+            droneSoundFade_ = 1.0f;
+        }
+        const float dipStart = droneSoundFade_;
+        const float dipStep = seconds / 0.03f;
+        droneSoundFade_ =
+            wantedSound != droneSoundNow_ ? std::max(0.0f, dipStart - dipStep) : std::min(1.0f, dipStart + dipStep);
+
         std::fill(dryLeft_, dryLeft_ + count, 0.0f);
         std::fill(dryRight_, dryRight_ + count, 0.0f);
-        if (fade_ > 0.0f) renderDrone(dryLeft_, dryRight_, count, droneGain * fade_ * fade_);
+        const float droneNow = droneGain * fade_ * fade_;
+        if (fade_ > 0.0f) renderDrone(dryLeft_, dryRight_, count, droneNow * dipStart, droneNow * droneSoundFade_);
+        if (droneSoundFade_ <= 0.0f) droneSoundNow_ = wantedSound;
         bool sounding = fade_ > 0.0f;
         for (const BellVoice& bell : bells_) sounding = sounding || bell.active;
         renderBells(dryLeft_, dryRight_, count);

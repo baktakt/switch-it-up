@@ -494,6 +494,7 @@ uint32_t App::projectFingerprint() const {
     add(static_cast<uint32_t>(std::lround(engine_.tempo() * 10.0f)));
     add(static_cast<uint32_t>(std::lround(engine_.swing() * 100.0f)));
     add(static_cast<uint32_t>(shownPattern()));
+    add(static_cast<uint32_t>(engine_.drift().droneSound() * 16 + engine_.drift().bellSound()));
     const Drift& drift = engine_.drift();
     const int driftSettings[] = {drift.on() ? 1 : 0, drift.key(),     drift.scale(),  drift.octave(),
                                  drift.level(),      drift.tone(),    drift.motion(), drift.fireflies(),

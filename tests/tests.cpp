@@ -878,6 +878,227 @@ void testDriftFirefliesAndNotes() {
     CHECK(!drift.firefly(2).visible);
 }
 
+// Renders `seconds` of audio and keeps it, left and right interleaved.
+std::vector<float> captureSeconds(Engine& engine, float seconds) {
+    const int frames = static_cast<int>(seconds * siu::kSampleRate);
+    std::vector<float> out(static_cast<size_t>(frames) * 2);
+    for (int done = 0; done < frames; done += 512) {
+        engine.render(out.data() + static_cast<size_t>(done) * 2, std::min(512, frames - done));
+    }
+    return out;
+}
+
+double rmsOf(const std::vector<float>& audio) {
+    double sum = 0.0;
+    for (float v : audio) sum += static_cast<double>(v) * v;
+    return audio.empty() ? 0.0 : std::sqrt(sum / static_cast<double>(audio.size()));
+}
+
+// How different two recordings of the same length are: the level of what is left when one is taken from the other.
+double differenceOf(const std::vector<float>& a, const std::vector<float>& b) {
+    std::vector<float> rest(a.size());
+    for (size_t i = 0; i < a.size() && i < b.size(); ++i) rest[i] = a[i] - b[i];
+    return rmsOf(rest);
+}
+
+// The biggest jump from one frame to the next, on either side. A click is a big one.
+float largestStep(const std::vector<float>& audio) {
+    float largest = 0.0f;
+    for (size_t i = 2; i < audio.size(); ++i) largest = std::max(largest, std::fabs(audio[i] - audio[i - 2]));
+    return largest;
+}
+
+void testDriftSounds() {
+    using namespace siu::drift;
+
+    // The settings go round in a circle, and every sound has a name of its own.
+    auto engine = std::make_unique<Engine>();
+    siu::Drift& drift = engine->drift();
+    CHECK_EQ(drift.droneSound(), 0);
+    CHECK_EQ(drift.bellSound(), 0);
+    drift.setDroneSound(-1);
+    CHECK_EQ(drift.droneSound(), kNumDroneSounds - 1);
+    drift.setDroneSound(kNumDroneSounds);
+    CHECK_EQ(drift.droneSound(), 0);
+    drift.setBellSound(-1);
+    CHECK_EQ(drift.bellSound(), kNumBellSounds - 1);
+    drift.setBellSound(kNumBellSounds);
+    CHECK_EQ(drift.bellSound(), 0);
+    for (int a = 0; a < kNumDroneSounds; ++a) {
+        CHECK(std::strlen(droneSoundName(a)) > 0);
+        for (int b = a + 1; b < kNumDroneSounds; ++b) CHECK(std::strcmp(droneSoundName(a), droneSoundName(b)) != 0);
+    }
+    for (int a = 0; a < kNumBellSounds; ++a) {
+        CHECK(std::strlen(bellSoundName(a)) > 0);
+        for (int b = a + 1; b < kNumBellSounds; ++b) CHECK(std::strcmp(bellSoundName(a), bellSoundName(b)) != 0);
+    }
+    CHECK(std::strcmp(droneSoundName(99), droneSoundName(kNumDroneSounds - 1)) == 0);  // clamped, never out of bounds
+    CHECK(std::strcmp(bellSoundName(-5), bellSoundName(0)) == 0);
+
+    // Every drone sound plays, stays under the limiter, is about as loud as
+    // the first one and is not the first one under another name. Bright and
+    // dark, high and low: none of them may run away.
+    std::vector<float> firstDrone;
+    double firstLevel = 0.0;
+    for (int sound = 0; sound < kNumDroneSounds; ++sound) {
+        auto player = std::make_unique<Engine>();
+        siu::Drift& machine = player->drift();
+        machine.setFireflies(0);
+        machine.setHaze(0);
+        machine.setDroneSound(sound);
+        machine.setOn(true);
+        CHECK_EQ(machine.droneSound(), sound);
+        renderSeconds(*player, 6.0f);
+        const std::vector<float> steady = captureSeconds(*player, 2.0f);
+        const double level = rmsOf(steady);
+        bool finite = true;
+        for (float v : steady) finite = finite && std::isfinite(v);
+        CHECK(finite);
+        CHECK(level > 0.02);
+        if (sound == 0) {
+            firstDrone = steady;
+            firstLevel = level;
+        } else {
+            CHECK(level > 0.7 * firstLevel && level < 1.4 * firstLevel);  // within 3 dB
+            CHECK(differenceOf(steady, firstDrone) > 0.2 * firstLevel);
+        }
+
+        for (int tone : {0, kMaxLevel}) {
+            for (int octave : {kMinOctave, kMaxOctave}) {
+                machine.setTone(tone);
+                machine.setOctave(octave);
+                machine.setMotion(kMaxLevel);
+                machine.setLevel(kMaxLevel);
+                const Levels pushed = renderSeconds(*player, 1.5f);
+                CHECK(pushed.finite);
+                CHECK(pushed.rms > 0.01);
+                CHECK(pushed.peak <= 0.92f + 1e-4f);
+            }
+        }
+    }
+
+    // Another sound while the drone plays: it dips for a moment and comes
+    // back as the new one, without a click.
+    for (int sound = 1; sound < kNumDroneSounds; ++sound) {
+        auto player = std::make_unique<Engine>();
+        siu::Drift& machine = player->drift();
+        machine.setFireflies(0);
+        machine.setHaze(0);
+        machine.setOn(true);
+        renderSeconds(*player, 6.0f);
+        const std::vector<float> before = captureSeconds(*player, 0.25f);
+        machine.setDroneSound(sound);
+        const std::vector<float> during = captureSeconds(*player, 0.25f);
+        const std::vector<float> after = captureSeconds(*player, 0.25f);
+        CHECK(largestStep(during) <= 1.25f * std::max(largestStep(before), largestStep(after)));
+        // The quietest three milliseconds of the change are close to silence.
+        double quietest = 1.0;
+        for (size_t start = 0; start + 288 <= during.size(); start += 96) {
+            quietest = std::min(quietest, rmsOf(std::vector<float>(during.begin() + static_cast<long>(start),
+                                                                   during.begin() + static_cast<long>(start) + 288)));
+        }
+        CHECK(quietest < 0.1 * rmsOf(before));
+        CHECK(rmsOf(after) > 0.5 * rmsOf(before));  // and it came back
+    }
+
+    // A sound picked while the drone is silent is the one it starts with: no
+    // trace of the old one, not even in the first moments of the fade-in.
+    {
+        auto early = std::make_unique<Engine>();
+        auto late = std::make_unique<Engine>();
+        for (Engine* player : {early.get(), late.get()}) {
+            player->drift().setFireflies(0);
+            player->drift().setHaze(0);
+        }
+        early->drift().setDroneSound(2);
+        renderSeconds(*early, 1.0f);
+        renderSeconds(*late, 1.0f);
+        late->drift().setDroneSound(2);
+        early->drift().setOn(true);
+        late->drift().setOn(true);
+        const std::vector<float> first = captureSeconds(*early, 0.5f);
+        CHECK(rmsOf(first) > 0.0);
+        CHECK(differenceOf(first, captureSeconds(*late, 0.5f)) == 0.0);
+    }
+
+    // Every bell sound rings, is about as loud as the first one, is not the
+    // first one under another name, and dies away.
+    std::vector<float> firstBell;
+    for (int sound = 0; sound < kNumBellSounds; ++sound) {
+        auto player = std::make_unique<Engine>();
+        siu::Drift& machine = player->drift();
+        machine.setHaze(0);
+        machine.setBellSound(sound);
+        machine.playRung(4, 0.9f);
+        const std::vector<float> ring = captureSeconds(*player, 0.3f);
+        float peak = 0.0f;
+        bool finite = true;
+        for (float v : ring) {
+            finite = finite && std::isfinite(v);
+            peak = std::max(peak, std::fabs(v));
+        }
+        CHECK(finite);
+        CHECK(peak > 0.05f);
+        CHECK(peak < 0.6f);
+        if (sound == 0) {
+            firstBell = ring;
+        } else {
+            CHECK(rmsOf(ring) > 0.5 * rmsOf(firstBell) && rmsOf(ring) < 2.0 * rmsOf(firstBell));
+            CHECK(differenceOf(ring, firstBell) > 0.2 * rmsOf(firstBell));
+        }
+        // The highest and the lowest note of the ladder, as loud as they get
+        machine.setOctave(kMaxOctave);
+        machine.playRung(kMaxRungs - 1, 1.0f);
+        machine.setKey(0);
+        const Levels high = renderSeconds(*player, 0.5f);
+        machine.setOctave(kMinOctave);
+        machine.playRung(0, 1.0f);
+        const Levels low = renderSeconds(*player, 0.5f);
+        CHECK(high.finite && low.finite);
+        CHECK(high.peak > 0.05f && low.peak > 0.05f);
+        CHECK(high.peak <= 0.92f + 1e-4f && low.peak <= 0.92f + 1e-4f);
+        renderSeconds(*player, 8.0f);
+        CHECK(renderSeconds(*player, 0.2f).peak < 1e-4f);
+    }
+
+    // A note that already rings keeps the sound it was struck with.
+    {
+        auto kept = std::make_unique<Engine>();
+        auto changed = std::make_unique<Engine>();
+        kept->drift().playRung(2, 0.8f);
+        changed->drift().playRung(2, 0.8f);
+        captureSeconds(*kept, 0.05f);
+        captureSeconds(*changed, 0.05f);
+        changed->drift().setBellSound(3);
+        CHECK(differenceOf(captureSeconds(*kept, 0.5f), captureSeconds(*changed, 0.5f)) == 0.0);
+        // The next note is the new sound.
+        kept->drift().playRung(2, 0.8f);
+        changed->drift().playRung(2, 0.8f);
+        CHECK(differenceOf(captureSeconds(*kept, 0.5f), captureSeconds(*changed, 0.5f)) > 0.001);
+    }
+
+    // The sounds are saved with the project.
+    drift.setDroneSound(3);
+    drift.setBellSound(4);
+    auto second = std::make_unique<Engine>();
+    std::string error;
+    CHECK(siu::parseProject(*second, siu::serializeProject(*engine), &error));
+    CHECK_EQ(second->drift().droneSound(), 3);
+    CHECK_EQ(second->drift().bellSound(), 4);
+    // A project from before the sounds keeps the first ones, and so does one
+    // that names a sound this build does not have.
+    auto third = std::make_unique<Engine>();
+    CHECK(siu::parseProject(*third, "switch-it-up project 1\ndrift tone 3\n", &error));
+    CHECK_EQ(third->drift().droneSound(), 0);
+    CHECK_EQ(third->drift().bellSound(), 0);
+    CHECK(siu::parseProject(*third, "switch-it-up project 1\ndrift sound 99\ndrift bell -2\n", &error));
+    CHECK_EQ(third->drift().droneSound(), 0);
+    CHECK_EQ(third->drift().bellSound(), 0);
+    CHECK(siu::parseProject(*third, "switch-it-up project 1\ndrift sound 2\ndrift bell 1\n", &error));
+    CHECK_EQ(third->drift().droneSound(), 2);
+    CHECK_EQ(third->drift().bellSound(), 1);
+}
+
 void testDriftPlaysUnderTheBeat() {
     auto engine = std::make_unique<Engine>();
     const Sample tone = makeTone(4800, 0.5f);
@@ -1003,16 +1224,16 @@ void testLibraryIndex() {
         "switch-it-up sounds 1\n"
         "# a comment, and a kind of line this version does not know:\n"
         "pack\tdrums\t12\n"
-        "sound\tsounds/hats/Zap_01.wav\t100\t10\tnobody\tCC0-1.0\n"          // capital letter: skipped
+        "sound\tsounds/hats/Zap_01.wav\t100\t10\tnobody\tCC0-1.0\n"  // capital letter: skipped
         "sound\tsounds/loops/long-one.wav\t2835364\t14767\tUwe Zahn (Arovane)\tCC0-1.0\n"
         "sound\tsounds/kicks/808.wav\t53782\t560\tEKVelika\tCC0-1.0\ta field from the future\n"
         "sound\tsounds/zebras/stripe.wav\t4000\t40\tsomeone\tCC-BY-4.0\r\n"  // windows line ending
-        "sound\tsounds/kicks/fat_kick-2.wav\t22336\t232\n"                     // no author, no license
-        "sound\tsounds/kicks/808.wav\t1\t1\ttwice\tCC0-1.0\n"                 // listed twice: first wins
+        "sound\tsounds/kicks/fat_kick-2.wav\t22336\t232\n"                   // no author, no license
+        "sound\tsounds/kicks/808.wav\t1\t1\ttwice\tCC0-1.0\n"                // listed twice: first wins
         "sound\t../../etc/passwd\t100\t10\tevil\tCC0-1.0\n"
         "sound\tsounds/kicks/../../x.wav\t100\t10\tevil\tCC0-1.0\n"
         "sound\tsounds/kicks/deep/er.wav\t100\t10\tevil\tCC0-1.0\n"
-        "sound\tsounds/kicks/big.wav\t999999999\t10\tgreedy\tCC0-1.0\n"       // over the size limit
+        "sound\tsounds/kicks/big.wav\t999999999\t10\tgreedy\tCC0-1.0\n"  // over the size limit
         "sound\tsounds/kicks/odd.wav\t-5\t10\tx\tCC0-1.0\n"
         "sound\tsounds/kicks/odd2.wav\tmany\t10\tx\tCC0-1.0\n"
         "sound\tsounds/kicks/short.wav\t100\n"
@@ -1106,7 +1327,8 @@ void testPadSources() {
     siu::PadSources loaded;
     loaded[3].kind = PadSourceKind::Kit;  // must not survive loading
     CHECK(siu::parsePadSources(text, loaded));
-    for (int pad = 0; pad < siu::kNumPads; ++pad) CHECK(loaded[static_cast<size_t>(pad)] == sources[static_cast<size_t>(pad)]);
+    for (int pad = 0; pad < siu::kNumPads; ++pad)
+        CHECK(loaded[static_cast<size_t>(pad)] == sources[static_cast<size_t>(pad)]);
     CHECK(loaded[40].path == "My Fat Kick 01.wav");
 
     // Lines that make no sense are skipped, the rest still counts.
@@ -1430,6 +1652,7 @@ const TestCase kTests[] = {
     {"drift settings", testDriftSettings},
     {"drift drone", testDriftDrone},
     {"drift fireflies and notes", testDriftFirefliesAndNotes},
+    {"drift sounds", testDriftSounds},
     {"drift plays under the beat", testDriftPlaysUnderTheBeat},
     {"drift in a project", testDriftInProject},
     {"files", testFiles},

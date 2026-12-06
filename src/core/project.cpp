@@ -25,6 +25,8 @@ void applyDriftSetting(Drift& drift, const char* name, int value) {
     if (std::strcmp(name, "octave") == 0) drift.setOctave(value);
     if (std::strcmp(name, "level") == 0) drift.setLevel(value);
     if (std::strcmp(name, "tone") == 0) drift.setTone(value);
+    if (std::strcmp(name, "sound") == 0 && value >= 0 && value < drift::kNumDroneSounds) drift.setDroneSound(value);
+    if (std::strcmp(name, "bell") == 0 && value >= 0 && value < drift::kNumBellSounds) drift.setBellSound(value);
     if (std::strcmp(name, "motion") == 0) drift.setMotion(value);
     if (std::strcmp(name, "fireflies") == 0) drift.setFireflies(value);
     if (std::strcmp(name, "wander") == 0) drift.setWander(value);
@@ -48,6 +50,8 @@ std::string serializeProject(const Engine& engine) {
     out << "drift octave " << drift.octave() << '\n';
     out << "drift level " << drift.level() << '\n';
     out << "drift tone " << drift.tone() << '\n';
+    out << "drift sound " << drift.droneSound() << '\n';
+    out << "drift bell " << drift.bellSound() << '\n';
     out << "drift motion " << drift.motion() << '\n';
     out << "drift fireflies " << drift.fireflies() << '\n';
     out << "drift wander " << drift.wander() << '\n';
