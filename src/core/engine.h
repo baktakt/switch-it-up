@@ -7,8 +7,9 @@
 //
 //  * Events that must happen in order (pad hits, play, stop) travel through a
 //    lock-free queue.
-//  * Settings and pattern data are plain atomics that both threads may read
-//    and write at any time.
+//  * Settings, mixer levels and pattern data are plain atomics that both
+//    threads may read and write at any time. Level changes glide over about
+//    10 ms on the audio thread, so moving a fader never clicks.
 //
 // render() never allocates, locks or does I/O.
 #pragma once
@@ -31,6 +32,19 @@ struct Step {
     bool on() const { return velocity > 0; }
 };
 
+// The mixer's group faders. Every pad also has its own fader (see padLevel).
+enum class Bus : int {
+    Drums = 0,  // all pads together, whoever plays them
+    Drift,      // the ambient machine: drone, bells and haze
+    Click,      // the metronome
+    Main,       // everything, before the limiter
+};
+constexpr int kNumBuses = 4;
+
+// The gain of a fader level: 0 is silent, kUnityMixLevel is 1. Levels follow
+// a square curve, so the steps sound even: level 4 is about -12 dB, 10 about +4 dB.
+float mixGain(int level);
+
 class Engine {
 public:
     Engine();
@@ -40,12 +54,10 @@ public:
     void setPadSample(int pad, const Sample* sample);
     const Sample* padSample(int pad) const;
 
-    void setPadGain(int pad, float gain);  // linear, 1 is unity
-    void setPadPan(int pad, float pan);    // -1 left .. 1 right
+    void setPadPan(int pad, float pan);  // -1 left .. 1 right
     void setPadPitch(int pad, float semitones);
     void setPadDecay(int pad, float decay);  // 1 plays the whole sample, lower values fade it sooner
     void setPadChokeGroup(int pad, uint8_t group);
-    float padGain(int pad) const;
     float padPan(int pad) const;
     float padPitch(int pad) const;
     float padDecay(int pad) const;
@@ -75,8 +87,14 @@ public:
     bool recording() const;
     void setMetronome(bool on);
     bool metronome() const;
-    void setMasterGain(float gain);
-    float masterGain() const;
+
+    // ---- Mixer (UI thread) ----------------------------------------------------
+    // Levels are 0..kMaxMixLevel and clamped, kUnityMixLevel is the default.
+    void setPadLevel(int pad, int level);
+    int padLevel(int pad) const;
+    void setBusLevel(Bus bus, int level);
+    int busLevel(Bus bus) const;
+    void resetMix();  // every fader back to kUnityMixLevel
 
     // ---- State published by the audio thread --------------------------------
     bool playing() const;
@@ -87,6 +105,7 @@ public:
     uint32_t padTriggerCount(int pad) const;  // goes up by one for every voice started
     float padTriggerVelocity(int pad) const;  // velocity of the latest trigger, 0..1
     float peakLevel() const;                  // output peak of the latest block
+    float busPeak(Bus bus) const;             // peak of a bus after its fader, latest block
     int activeVoices() const;
 
     // ---- The ambient machine ------------------------------------------------
@@ -101,7 +120,7 @@ public:
 private:
     struct Pad {
         std::atomic<const Sample*> sample{nullptr};
-        std::atomic<float> gain{1.0f};
+        std::atomic<int> level{kUnityMixLevel};
         std::atomic<float> pan{0.0f};
         std::atomic<float> pitch{0.0f};
         std::atomic<float> decay{1.0f};
@@ -118,6 +137,7 @@ private:
         float gainRight = 0.0f;
         float envelope = 1.0f;
         float envelopeStep = 1.0f;  // multiplied in every frame
+        float level = 1.0f;         // the pad's fader, glides towards the current setting
         int release = -1;           // frames left of the fade-out, -1 while sounding
         int pad = -1;
         uint8_t chokeGroup = 0;
@@ -147,6 +167,7 @@ private:
     void startClick(bool accent);
     void mixVoices(float* out, int frames);
     void mixClick(float* out, int frames);
+    void addBus(Bus bus, float* out, const float* in, int frames, float& peak);
     void applyMaster(float* out, int frames);
 
     // Shared with the UI thread
@@ -156,7 +177,8 @@ private:
 
     std::atomic<float> tempo_{kDefaultTempo};
     std::atomic<float> swing_{0.5f};
-    std::atomic<float> masterGain_{0.8f};
+    std::array<std::atomic<int>, kNumBuses> busLevels_;
+    std::array<std::atomic<float>, kNumBuses> busPeaks_;
     std::atomic<bool> recording_{false};
     std::atomic<bool> metronome_{false};
     std::atomic<int> pattern_{0};
@@ -178,6 +200,11 @@ private:
     int nextStep_ = 0;
     uint64_t clock_ = 0;  // counts started voices, used to find the oldest one
     float limiterEnvelope_ = 0.0f;
+    std::array<float, kNumBuses> busGains_;  // the bus faders, gliding towards their settings
+
+    // Scratch for one chunk of rendering, so every bus can have its own fader.
+    static constexpr int kChunk = 256;
+    float busScratch_[kChunk * 2] = {};
     int clickFramesLeft_ = 0;
     float clickPhase_ = 0.0f;
     float clickFrequency_ = 0.0f;

@@ -11,6 +11,9 @@ constexpr float kLimiterThreshold = 0.92f;
 constexpr float kLimiterRelease = 0.99985f;  // per frame, roughly 140 ms
 constexpr int kClickFrames = kSampleRate * 30 / 1000;
 constexpr float kTwoPi = 6.28318530717958647692f;
+constexpr float kMainHeadroom = 0.8f;  // the main fader at unity, leaves room before the limiter
+// Per frame: faders glide to a new level over about 10 ms.
+const float kFaderGlide = 1.0f - std::exp(-1.0f / (0.01f * kSampleRate));
 
 // Written so that a NaN comes out as `low` instead of passing through.
 template <typename T>
@@ -33,13 +36,27 @@ Step unpackStep(uint16_t cell) {
     return step;
 }
 
+int clampLevel(int level) { return clampTo(level, 0, kMaxMixLevel); }
+
+float busGainFor(Bus bus, int level) { return mixGain(level) * (bus == Bus::Main ? kMainHeadroom : 1.0f); }
+
 int cellIndex(int pattern, int pad, int index) { return (pattern * kNumPads + pad) * kNumSteps + index; }
 
 }  // namespace
 
+float mixGain(int level) {
+    const float x = static_cast<float>(clampLevel(level)) / static_cast<float>(kUnityMixLevel);
+    return x * x;
+}
+
 Engine::Engine() {
     for (auto& cell : cells_) cell.store(0, std::memory_order_relaxed);
     skipOnce_.fill(-1);
+    for (int bus = 0; bus < kNumBuses; ++bus) {
+        busLevels_[bus].store(kUnityMixLevel, std::memory_order_relaxed);
+        busPeaks_[bus].store(0.0f, std::memory_order_relaxed);
+        busGains_[bus] = busGainFor(static_cast<Bus>(bus), kUnityMixLevel);
+    }
 }
 
 // ---- Pads -------------------------------------------------------------------
@@ -52,9 +69,6 @@ const Sample* Engine::padSample(int pad) const {
     return validPad(pad) ? pads_[pad].sample.load(std::memory_order_acquire) : nullptr;
 }
 
-void Engine::setPadGain(int pad, float gain) {
-    if (validPad(pad)) storeSetting(pads_[pad].gain, gain, 0.0f, 4.0f);
-}
 void Engine::setPadPan(int pad, float pan) {
     if (validPad(pad)) storeSetting(pads_[pad].pan, pan, -1.0f, 1.0f);
 }
@@ -67,7 +81,6 @@ void Engine::setPadDecay(int pad, float decay) {
 void Engine::setPadChokeGroup(int pad, uint8_t group) {
     if (validPad(pad)) pads_[pad].chokeGroup.store(group);
 }
-float Engine::padGain(int pad) const { return validPad(pad) ? pads_[pad].gain.load() : 0.0f; }
 float Engine::padPan(int pad) const { return validPad(pad) ? pads_[pad].pan.load() : 0.0f; }
 float Engine::padPitch(int pad) const { return validPad(pad) ? pads_[pad].pitch.load() : 0.0f; }
 float Engine::padDecay(int pad) const { return validPad(pad) ? pads_[pad].decay.load() : 1.0f; }
@@ -153,8 +166,27 @@ void Engine::setRecording(bool on) { recording_.store(on); }
 bool Engine::recording() const { return recording_.load(); }
 void Engine::setMetronome(bool on) { metronome_.store(on); }
 bool Engine::metronome() const { return metronome_.load(); }
-void Engine::setMasterGain(float gain) { storeSetting(masterGain_, gain, 0.0f, 2.0f); }
-float Engine::masterGain() const { return masterGain_.load(); }
+
+// ---- Mixer ---------------------------------------------------------------------------
+
+void Engine::setPadLevel(int pad, int level) {
+    if (validPad(pad)) pads_[pad].level.store(clampLevel(level));
+}
+int Engine::padLevel(int pad) const { return validPad(pad) ? pads_[pad].level.load() : 0; }
+
+void Engine::setBusLevel(Bus bus, int level) {
+    const int index = static_cast<int>(bus);
+    if (index >= 0 && index < kNumBuses) busLevels_[index].store(clampLevel(level));
+}
+int Engine::busLevel(Bus bus) const {
+    const int index = static_cast<int>(bus);
+    return index >= 0 && index < kNumBuses ? busLevels_[index].load() : 0;
+}
+
+void Engine::resetMix() {
+    for (int pad = 0; pad < kNumPads; ++pad) setPadLevel(pad, kUnityMixLevel);
+    for (int bus = 0; bus < kNumBuses; ++bus) setBusLevel(static_cast<Bus>(bus), kUnityMixLevel);
+}
 
 // ---- Published state ---------------------------------------------------------------
 
@@ -170,6 +202,10 @@ float Engine::padTriggerVelocity(int pad) const {
     return validPad(pad) ? pads_[pad].triggerVelocity.load(std::memory_order_relaxed) : 0.0f;
 }
 float Engine::peakLevel() const { return peak_.load(); }
+float Engine::busPeak(Bus bus) const {
+    const int index = static_cast<int>(bus);
+    return index >= 0 && index < kNumBuses ? busPeaks_[index].load(std::memory_order_relaxed) : 0.0f;
+}
 int Engine::activeVoices() const { return activeVoices_.load(); }
 
 // ---- Audio thread --------------------------------------------------------------------
@@ -196,9 +232,10 @@ void Engine::render(float* out, int frames) {
     const double stepsPerFrame = static_cast<double>(tempo_.load()) * 4.0 / (60.0 * kSampleRate);
     const double swing = swing_.load();
 
+    float drumsPeak = 0.0f, clickPeak = 0.0f, driftPeak = 0.0f;
     int done = 0;
     while (done < frames) {
-        int count = frames - done;
+        int count = std::min(frames - done, kChunk);
         if (playing_) {
             const double framesLeft = (stepTime(nextStep_, swing) - position_) / stepsPerFrame;
             const int untilStep = static_cast<int>(std::ceil(framesLeft - 1e-6));
@@ -208,13 +245,27 @@ void Engine::render(float* out, int frames) {
             }
             count = std::min(count, untilStep);
         }
-        mixVoices(out + static_cast<size_t>(done) * 2, count);
-        mixClick(out + static_cast<size_t>(done) * 2, count);
+        float* target = out + static_cast<size_t>(done) * 2;
+        const size_t samples = static_cast<size_t>(count) * 2;
+        std::fill(busScratch_, busScratch_ + samples, 0.0f);
+        mixVoices(busScratch_, count);
+        addBus(Bus::Drums, target, busScratch_, count, drumsPeak);
+        std::fill(busScratch_, busScratch_ + samples, 0.0f);
+        mixClick(busScratch_, count);
+        addBus(Bus::Click, target, busScratch_, count, clickPeak);
         if (playing_) position_ += count * stepsPerFrame;
         done += count;
     }
 
-    drift_.render(out, frames);
+    for (done = 0; done < frames; done += kChunk) {
+        const int count = std::min(frames - done, kChunk);
+        std::fill(busScratch_, busScratch_ + static_cast<size_t>(count) * 2, 0.0f);
+        drift_.render(busScratch_, count);
+        addBus(Bus::Drift, out + static_cast<size_t>(done) * 2, busScratch_, count, driftPeak);
+    }
+    busPeaks_[static_cast<int>(Bus::Drums)].store(drumsPeak, std::memory_order_relaxed);
+    busPeaks_[static_cast<int>(Bus::Click)].store(clickPeak, std::memory_order_relaxed);
+    busPeaks_[static_cast<int>(Bus::Drift)].store(driftPeak, std::memory_order_relaxed);
     applyMaster(out, frames);
 
     int active = 0;
@@ -344,7 +395,7 @@ void Engine::startVoice(int pad, float velocity, int pitch) {
         if (!slot) slot = &voices_[0];
     }
 
-    const float gain = std::pow(clampTo(velocity, 0.0f, 1.0f), 1.7f) * source.gain.load(std::memory_order_relaxed);
+    const float gain = std::pow(clampTo(velocity, 0.0f, 1.0f), 1.7f);
     const float pan = source.pan.load(std::memory_order_relaxed);
     const float semitones = source.pitch.load(std::memory_order_relaxed) + static_cast<float>(pitch);
     const float decay = source.decay.load(std::memory_order_relaxed);
@@ -370,6 +421,7 @@ void Engine::startVoice(int pad, float velocity, int pitch) {
     } else {
         voice.envelopeStep = 1.0f;
     }
+    voice.level = mixGain(source.level.load(std::memory_order_relaxed));
     voice.release = -1;
     voice.pad = pad;
     voice.chokeGroup = chokeGroup;
@@ -390,6 +442,7 @@ void Engine::mixVoices(float* out, int frames) {
         const float* data = voice.sample->data.data();
         const int length = voice.sample->frames();
         const bool stereo = voice.sample->channels == 2;
+        const float level = mixGain(pads_[voice.pad].level.load(std::memory_order_relaxed));
 
         for (int i = 0; i < frames; ++i) {
             const int index = static_cast<int>(voice.position);
@@ -408,7 +461,8 @@ void Engine::mixVoices(float* out, int frames) {
                 left = right = data[index] + (data[next] - data[index]) * fraction;
             }
 
-            float gain = voice.envelope;
+            voice.level += (level - voice.level) * kFaderGlide;
+            float gain = voice.envelope * voice.level;
             if (voice.release >= 0) {
                 if (voice.release == 0) {
                     voice.active = false;
@@ -443,13 +497,33 @@ void Engine::mixClick(float* out, int frames) {
     }
 }
 
-// Master gain followed by a limiter with an instant attack, so the output can
-// never pass the threshold no matter how many pads are hit at once.
+// Adds a bus to the mix through its fader and measures what comes out.
+void Engine::addBus(Bus bus, float* out, const float* in, int frames, float& peak) {
+    const int index = static_cast<int>(bus);
+    const float target = busGainFor(bus, busLevels_[index].load(std::memory_order_relaxed));
+    float gain = busGains_[index];
+    for (int i = 0; i < frames; ++i) {
+        gain += (target - gain) * kFaderGlide;
+        const float left = in[2 * i] * gain;
+        const float right = in[2 * i + 1] * gain;
+        out[2 * i] += left;
+        out[2 * i + 1] += right;
+        peak = std::max(peak, std::max(std::fabs(left), std::fabs(right)));
+    }
+    if (std::fabs(target - gain) < 1e-4f) gain = target;  // about -80 dB away: done
+    busGains_[index] = gain;
+}
+
+// The main fader followed by a limiter with an instant attack, so the output
+// can never pass the threshold no matter how many pads are hit at once.
 void Engine::applyMaster(float* out, int frames) {
-    const float gain = masterGain_.load(std::memory_order_relaxed);
+    const int main = static_cast<int>(Bus::Main);
+    const float target = busGainFor(Bus::Main, busLevels_[main].load(std::memory_order_relaxed));
+    float gain = busGains_[main];
     float envelope = limiterEnvelope_;
     float blockPeak = 0.0f;
     for (int i = 0; i < frames; ++i) {
+        gain += (target - gain) * kFaderGlide;
         float left = out[2 * i] * gain;
         float right = out[2 * i + 1] * gain;
         const float peak = std::max(std::fabs(left), std::fabs(right));
@@ -463,8 +537,11 @@ void Engine::applyMaster(float* out, int frames) {
         out[2 * i + 1] = right;
         blockPeak = std::max(blockPeak, std::max(std::fabs(left), std::fabs(right)));
     }
-    if (envelope < 1e-9f) envelope = 0.0f;  // keep denormals out of the next block
+    if (envelope < 1e-9f) envelope = 0.0f;                // keep denormals out of the next block
+    if (std::fabs(target - gain) < 1e-4f) gain = target;  // about -80 dB away: done
     limiterEnvelope_ = envelope;
+    busGains_[main] = gain;
+    busPeaks_[main].store(blockPeak, std::memory_order_relaxed);
     peak_.store(blockPeak, std::memory_order_relaxed);
 }
 

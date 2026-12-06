@@ -25,4 +25,9 @@ constexpr float kMaxSwing = 0.75f;
 
 constexpr int kMaxStepPitch = 24;  // semitones up or down per step
 
+// Mixer faders go from 0 (silent) to kMaxMixLevel. kUnityMixLevel plays a
+// sound as it is, the two steps above it make it louder.
+constexpr int kMaxMixLevel = 10;
+constexpr int kUnityMixLevel = 8;
+
 }  // namespace siu
