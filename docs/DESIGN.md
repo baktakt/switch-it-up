@@ -42,13 +42,19 @@ cells, make the gesture forgiving instead, like the swipe that paints steps.
 A touch belongs to the thing it landed on until the finger lifts.
 
 **Movement has a reason.** Pads pop and settle, steps light up as the playhead
-passes, the mascot squashes on the kick. Animations follow the beat clock or
+passes, the mascot nods on the beat. Animations follow the beat clock or
 answer a touch. Nothing moves just to look busy, and nothing may delay a
 sound.
 
-**The mascot.** Each kit gets a small character made of basic shapes. The
-first one is a blob that blinks on the hats and shouts on the snare. It is the
-face of the project.
+**The mascot.** The one place with pixel art: a small 8-bit character in the
+corner of the top bar, 22 by 20 pixels drawn four times their size. The
+player picks it on the first start: a black Griffon Belge for dog people, a
+Siamese for cat people, a boombox in the module colour for everybody else. It
+keeps the flat rules (few colours, ink outlines, no gradients) and moves in
+whole pixels: it nods and wags with the beat, answers every pad, and puts on
+headphones to record. The art is rows of letters in `src/app/pet_sprites.h`,
+one letter per pixel, so a new mascot or a new move needs no image editor. It
+is the face of the project.
 
 ## Words
 

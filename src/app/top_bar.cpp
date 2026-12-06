@@ -1,6 +1,7 @@
 #include <cmath>
 #include <string>
 
+#include "app/mascot.h"
 #include "app/widgets.h"
 
 namespace siu {
@@ -27,6 +28,7 @@ constexpr Rect kMascot = {1160.0f, 18.0f, 92.0f, 84.0f};
 
 constexpr float kRepeatDelay = 0.4f;
 constexpr float kRepeatInterval = 0.06f;
+constexpr float kMascotHold = 0.6f;  // a finger resting this long on the mascot opens the picker
 
 // Chips are a little taller to the finger than to the eye.
 bool hit(const Rect& chip, const Touch& touch) {
@@ -91,6 +93,8 @@ bool TopBar::claim(App& app, Touch& touch) {
         touch.zone = Zone::Mascot;
         app.ui.mascot.squash = 1.0f;  // poke
         app.ui.mascot.mouth = 1.0f;
+        app.ui.mascot.perk = 1.0f;
+        app.ui.mascot.wag = 0.6f;
     } else {
         const struct {
             const Rect* area;
@@ -111,9 +115,13 @@ bool TopBar::claim(App& app, Touch& touch) {
 }
 
 void TopBar::update(App& app, double dt) {
-    // Holding tempo or swing keeps counting.
+    // Holding tempo or swing keeps counting. A finger that stays on the mascot asks for another one.
     for (Touch& touch : app.input().touches()) {
         if (touch.ended || touch.began) continue;
+        if (touch.zone == Zone::Mascot && touch.age >= kMascotHold) {
+            touch.zone = Zone::Blocked;
+            app.openPetPicker();
+        }
         if (touch.zone != Zone::Tempo && touch.zone != Zone::Swing) continue;
         touch.timer -= static_cast<float>(dt);
         while (touch.timer <= 0.0f) {
@@ -169,35 +177,13 @@ void TopBar::draw(App& app) {
     drawChip(canvas, kHelp, kPaper);
     canvas.text(Font::Label, kNumberBig, "?", kHelp.centerX(), kHelp.centerY() + 2.0f, kInk, AlignX::Center);
 
-    // The mascot bobs on every beat while the music plays.
-    MascotState mascot = ui.mascot;
-    if (playing) mascot.squash = std::min(1.0f, mascot.squash + 0.3f * std::exp(-beat * 5.0f));
-    drawMascot(canvas, mascot, app.accent(), kMascot.centerX(), kMascot.centerY() + 2.0f);
-}
-
-void drawMascot(Canvas& canvas, const MascotState& state, Color body, float cx, float cy) {
-    const float radius = 31.0f;
-    const float rx = radius * (1.0f + 0.16f * state.squash);
-    const float ry = radius * (1.0f - 0.2f * state.squash);
-    const float ground = cy + radius;  // the feet stay put while the body squashes
-    const float bodyY = ground - ry;
-
-    canvas.ellipse(cx, ground + 1.0f, rx * 0.8f, 4.0f, kPuttyDark);
-    canvas.ellipse(cx, bodyY, rx, ry, body);
-
-    const float eyeY = bodyY - ry * 0.2f;
-    const float eyeGap = rx * 0.4f;
-    for (int side = -1; side <= 1; side += 2) {
-        const float ex = cx + static_cast<float>(side) * eyeGap + state.lookX * 2.0f;
-        if (state.blink > 0.0f) {
-            canvas.line(ex - 6.0f, eyeY, ex + 6.0f, eyeY, 3.5f, kInk);
-        } else {
-            canvas.circle(ex, eyeY, 8.5f, kWhite);
-            canvas.circle(ex + state.lookX * 3.0f, eyeY + state.lookY * 3.0f, 4.3f, kInk);
-        }
-    }
-    canvas.ellipse(cx + state.lookX * 2.0f, bodyY + ry * 0.45f, 5.0f + 2.0f * state.mouth, 2.0f + 6.0f * state.mouth,
-                   kInk);
+    // The mascot nods and wags with the beat, and puts on headphones to record.
+    MascotPose pose;
+    pose.playing = playing;
+    pose.recordArmed = ui.recordArmed;
+    pose.beat = beat;
+    pose.time = ui.time;
+    drawMascot(canvas, ui.pet, ui.mascot, pose, app.accent(), kMascot.centerX(), kMascot.centerY(), 4.0f);
 }
 
 }  // namespace siu

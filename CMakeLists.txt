@@ -38,6 +38,7 @@ add_library(siu_core STATIC
     src/core/kits.cpp
     src/core/log.cpp
     src/core/project.cpp
+    src/core/settings.cpp
     src/core/wav.cpp
 )
 target_include_directories(siu_core PUBLIC src)

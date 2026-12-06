@@ -4,10 +4,12 @@
 #include <cmath>
 #include <cstdio>
 
+#include "app/mascot.h"
 #include "app/widgets.h"
 #include "core/files.h"
 #include "core/log.h"
 #include "core/project.h"
+#include "core/settings.h"
 #include "platform/platform.h"
 
 #ifndef SIU_VERSION
@@ -35,7 +37,8 @@ App::App()
       padsScreen_(new PadsScreen),
       sequencerScreen_(new SequencerScreen),
       driftScreen_(new DriftScreen),
-      helpOverlay_(new HelpOverlay) {}
+      helpOverlay_(new HelpOverlay),
+      petPicker_(new PetPicker) {}
 
 App::~App() {
     delete topBar_;
@@ -43,6 +46,7 @@ App::~App() {
     delete sequencerScreen_;
     delete driftScreen_;
     delete helpOverlay_;
+    delete petPicker_;
 }
 
 const char* App::version() const { return SIU_VERSION; }
@@ -54,6 +58,7 @@ bool App::init(const AppOptions& options) {
     dataDir_ = options_.dataDir.empty() ? platform::dataDirectory() : options_.dataDir;
     if (!dataDir_.empty() && dataDir_.back() != '/') dataDir_ += '/';
     projectPath_ = dataDir_ + "project.siu";
+    settingsPath_ = dataDir_ + "settings.txt";
     const std::string samplesDir = dataDir_ + "samples";
     const bool haveFolders = makeDirectories(samplesDir);
 
@@ -132,6 +137,16 @@ bool App::init(const AppOptions& options) {
         loadDemoProject(engine_);
     }
     savedFingerprint_ = lastFingerprint_ = projectFingerprint();
+
+    // The mascot. Someone who has not picked one yet is asked right away.
+    Settings settings;
+    if (options_.headless) {
+        settings.pet = Pet::Dog;  // nobody is there to answer
+    } else if (loadSettings(settings, settingsPath_)) {
+        logLine("settings loaded, mascot: %s", settings.pet == Pet::Unset ? "not picked yet" : petName(settings.pet));
+    }
+    ui.pet = settings.pet;
+    if (ui.pet == Pet::Unset) openPetPicker();
 
     if (options_.headless) {
         // No sound card in this mode: frame() runs the engine by hand.
@@ -281,6 +296,8 @@ void App::handleButtons(double dt) {
         exitHold_ = 0.0;
     }
 
+    if (ui.petPickerOpen) return;  // the picker reads the buttons itself
+
     if (ui.helpOpen) {
         if (input_.pressed(Button::A | Button::B | Button::Plus | Button::Minus)) ui.helpOpen = false;
         return;
@@ -332,13 +349,16 @@ void App::handleButtons(double dt) {
         engine_.setSwing(static_cast<float>(next) / 100.0f);
         toast("swing " + std::to_string(next) + "%");
     }
+    if (input_.pressed(Button::StickR) && !ui.shift) openPetPicker();
 }
 
 void App::handleTouches(double dt) {
     for (Touch& touch : input_.touches()) {
         if (!touch.began) continue;
         touch.zone = Zone::None;
-        if (ui.helpOpen) {
+        if (ui.petPickerOpen) {
+            petPicker_->claim(*this, touch);
+        } else if (ui.helpOpen) {
             helpOverlay_->claim(*this, touch);
         } else if (!topBar_->claim(*this, touch)) {
             if (ui.module == Module::Pads) {
@@ -352,7 +372,9 @@ void App::handleTouches(double dt) {
     }
 
     topBar_->update(*this, dt);
-    if (ui.helpOpen) {
+    if (ui.petPickerOpen) {
+        petPicker_->update(*this, dt);
+    } else if (ui.helpOpen) {
         helpOverlay_->update(*this, dt);
     } else if (ui.module == Module::Pads) {
         padsScreen_->update(*this, dt);
@@ -373,9 +395,12 @@ void App::updateAnimations(double dt) {
             visual.seenTriggers = triggers;
             visual.flash = 0.45f + 0.55f * engine_.padTriggerVelocity(pad);
 
-            // The mascot feels the beat: kicks squash it, hats make it blink, snares make it shout.
+            // The mascot feels the beat: every hit makes it nod, perk up its ears and wag.
+            // Hats make it blink, snares make it shout.
             const SoundTag tag = sounds_.pad(pad).tag;
-            if (tag == SoundTag::Kick) mascot.squash = 1.0f;
+            mascot.squash = 1.0f;
+            mascot.perk = 1.0f;
+            mascot.wag = 0.5f;
             if (tag == SoundTag::Hat) mascot.blink = 0.09f;
             if (tag == SoundTag::Snare || tag == SoundTag::Voice) mascot.mouth = 1.0f;
             const int column = (pad % kPadsPerBank) % 4;
@@ -387,6 +412,8 @@ void App::updateAnimations(double dt) {
     }
 
     mascot.squash = approach(mascot.squash, 0.0f, 10.0f, dt);
+    mascot.perk = approach(mascot.perk, 0.0f, 7.0f, dt);
+    mascot.wag = std::max(0.0f, mascot.wag - static_cast<float>(dt));
     mascot.mouth = approach(mascot.mouth, 0.0f, 8.0f, dt);
     mascot.lookX = approach(mascot.lookX, 0.0f, 1.2f, dt);
     mascot.lookY = approach(mascot.lookY, 0.0f, 1.2f, dt);
@@ -524,6 +551,30 @@ void App::toggleDrone() {
     }
 }
 
+void App::openPetPicker() {
+    ui.petPickerOpen = true;
+    ui.petPickerAge = 0.0f;
+    ui.helpOpen = false;
+    ui.petCursor = ui.pet == Pet::Cat ? 1 : (ui.pet == Pet::Boombox ? 2 : 0);
+}
+
+void App::choosePet(Pet pet) {
+    ui.petPickerOpen = false;
+    if (pet == Pet::Unset) return;
+    ui.pet = pet;
+    ui.mascot.squash = 1.0f;  // a little hello
+    ui.mascot.mouth = 1.0f;
+    ui.mascot.perk = 1.0f;
+    ui.mascot.wag = 1.2f;
+    toast(pet == Pet::Dog ? "woof!" : (pet == Pet::Cat ? "meow!" : "bzzt!"), 1.6f);
+
+    if (options_.headless) return;
+    Settings settings;
+    settings.pet = pet;
+    const bool ok = makeDirectories(dataDir_.substr(0, dataDir_.size() - 1)) && saveSettings(settings, settingsPath_);
+    if (!ok) logLine("could not save %s", settingsPath_.c_str());
+}
+
 void App::tapTempo() {
     const double now = ui.time;
     if (!taps_.empty() && now - taps_.back() > 2.0) taps_.clear();  // a pause starts a new count
@@ -600,6 +651,7 @@ void App::draw() {
     }
     drawToast();
     if (ui.helpOpen) helpOverlay_->draw(*this);
+    if (ui.petPickerOpen) petPicker_->draw(*this);
 }
 
 void App::drawToast() {
@@ -734,6 +786,33 @@ void App::runTour() {
     ui.helpOpen = true;
     advance(30, idle);
     shot("14-drift-help");
+    ui.helpOpen = false;
+
+    // The mascots: the question of the first start, then the cat and the boombox at work.
+    engine_.drift().setOn(false);
+    setModule(Module::Pads);
+    ui.pet = Pet::Unset;
+    openPetPicker();
+    advance(50, idle);
+    shot("15-mascot-picker");
+    press(Button::Right);
+    press(Button::A);  // cat person
+    press(Button::Plus);
+    advance(64, idle);
+    advance(4, touchAt(snare.centerX(), snare.centerY()));
+    shot("16-mascot-cat");
+    press(Button::Plus);
+
+    press(Button::StickR);
+    press(Button::Right);
+    press(Button::A);  // neither: the boombox
+    ui.recordLatch = true;
+    press(Button::Plus);
+    advance(76, idle);
+    advance(3, touchAt(kick.centerX(), kick.centerY()));
+    shot("17-mascot-boombox-recording");
+    press(Button::Plus);
+    ui.recordLatch = false;
     running_ = false;
 }
 

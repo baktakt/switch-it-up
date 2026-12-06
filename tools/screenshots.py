@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # Picture from the tour -> name in docs/images
 PICTURES = {
     "02-pads-playing": "pads",
+    "15-mascot-picker": "mascots",
     "04-sequencer-playing": "sequencer",
     "10-help": "help",
     "11-pads-recording": "recording",

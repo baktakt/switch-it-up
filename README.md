@@ -29,12 +29,15 @@ instrument.
   that breathes and slowly changes, while fireflies wander over a night pond
   and ring soft bells in the same scale. Touch the pond to play notes on top,
   then go back to the pads: the drone keeps playing under your beat.
-- **The small things.** Tap tempo, metronome, undo, autosave, and a mascot
-  that squashes on the kick and blinks on the hats.
+- **The small things.** Tap tempo, metronome, undo, autosave, and a pixel
+  mascot that nods and wags to your beat and puts on headphones to record.
+  Dog person or cat person? The app asks on the first start.
 
 | Sequencer | Drift | Recording |
 | --- | --- | --- |
 | ![Step sequencer](docs/images/sequencer.png) | ![The drift screen with a drone in a minor](docs/images/drift.png) | ![Recording a kick](docs/images/recording.png) |
+
+![The question of the first start: a dog, a cat or a boombox](docs/images/mascots.png)
 
 What comes next is in the [roadmap](docs/ROADMAP.md): perform effects, a
 pattern chain with WAV export, a sample chopper, and playing the pads by

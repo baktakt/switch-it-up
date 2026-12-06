@@ -11,12 +11,14 @@
 #include <vector>
 
 #include "app/input.h"
+#include "app/pet_sprites.h"
 #include "core/drift.h"
 #include "core/engine.h"
 #include "core/files.h"
 #include "core/kits.h"
 #include "core/log.h"
 #include "core/project.h"
+#include "core/settings.h"
 #include "core/spsc_queue.h"
 #include "core/wav.h"
 
@@ -274,6 +276,61 @@ void checkKit(const siu::Kit& kit) {
 void testKits() {
     checkKit(siu::buildBlobKit());
     checkKit(siu::buildBoltKit());
+}
+
+void testSettings() {
+    using siu::Pet;
+    siu::Settings settings;
+    CHECK(settings.pet == Pet::Unset);
+
+    // Every answer survives a trip through the file format.
+    for (Pet pet : {Pet::Unset, Pet::Dog, Pet::Cat, Pet::Boombox}) {
+        settings.pet = pet;
+        siu::Settings read;
+        read.pet = Pet::Cat;
+        CHECK(siu::parseSettings(read, siu::serializeSettings(settings)));
+        CHECK(read.pet == pet);
+    }
+
+    // Lines from a newer version and values nobody knows are skipped.
+    CHECK(siu::parseSettings(settings, "switch-it-up settings 2\nvolume 11\npet cat\n"));
+    CHECK(settings.pet == Pet::Cat);
+    CHECK(siu::parseSettings(settings, "switch-it-up settings 1\npet hamster\n"));
+    CHECK(settings.pet == Pet::Unset);
+    CHECK(!siu::parseSettings(settings, "pet dog\n"));
+    CHECK(!siu::parseSettings(settings, ""));
+    CHECK(settings.pet == Pet::Unset);
+
+    const std::string path = "siu-test-settings.txt";
+    settings.pet = Pet::Dog;
+    CHECK(siu::saveSettings(settings, path));
+    siu::Settings loaded;
+    CHECK(siu::loadSettings(loaded, path));
+    CHECK(loaded.pet == Pet::Dog);
+    std::remove(path.c_str());
+    CHECK(!siu::loadSettings(loaded, path));
+    CHECK(loaded.pet == Pet::Unset);
+}
+
+// The mascots are drawn as rows of letters: a row that is too short or a
+// letter without a colour would show up as a hole or a wrong pixel.
+void testPetSprites() {
+    const std::string letters = ".obghepnwtcdkursA";
+    for (const siu::sprites::Piece& piece : siu::sprites::kPieces) {
+        const size_t width = std::strlen(piece.rows[0]);
+        bool sameWidth = width > 0;
+        bool knownLetters = true;
+        for (int row = 0; row < piece.height; ++row) {
+            if (std::strlen(piece.rows[row]) != width) sameWidth = false;
+            for (const char* letter = piece.rows[row]; *letter != '\0'; ++letter) {
+                if (letters.find(*letter) == std::string::npos) knownLetters = false;
+            }
+        }
+        if (!sameWidth || !knownLetters) std::printf("  piece %s\n", piece.name);
+        CHECK(sameWidth);
+        CHECK(knownLetters);
+        CHECK(width <= 22 && piece.height <= 20);
+    }
 }
 
 void testEngineIdleIsSilent() {
@@ -1132,6 +1189,8 @@ const TestCase kTests[] = {
     {"wav formats", testWavFormats},
     {"wav rejects bad input", testWavRejectsBadInput},
     {"kits", testKits},
+    {"settings", testSettings},
+    {"pet sprites", testPetSprites},
     {"engine idle is silent", testEngineIdleIsSilent},
     {"pad plays sample", testPadPlaysSample},
     {"velocity, pan and pitch", testVelocityPanAndPitch},

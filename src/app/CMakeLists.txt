@@ -22,6 +22,7 @@ add_executable(switch-it-up
     help_overlay.cpp
     input.cpp
     main.cpp
+    mascot.cpp
     pads_screen.cpp
     sequencer_screen.cpp
     sound_bank.cpp
