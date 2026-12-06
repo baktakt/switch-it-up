@@ -9,7 +9,6 @@
 #include "core/files.h"
 #include "core/log.h"
 #include "core/project.h"
-#include "core/settings.h"
 #include "platform/platform.h"
 
 #ifndef SIU_VERSION
@@ -22,6 +21,7 @@ namespace {
 constexpr double kMaxFrameTime = 0.05;
 constexpr double kSlowFrameTime = 0.025;  // a frame at 60 per second takes 0.0167
 constexpr double kExitHoldSeconds = 0.8;
+constexpr double kTakeGraceSeconds = 0.3;  // how long after a take its last hit may still reach the pattern
 constexpr size_t kSampleMemoryFull = 128u * 1024 * 1024;
 constexpr size_t kSampleMemoryLimited = 24u * 1024 * 1024;
 
@@ -273,7 +273,7 @@ void App::update(double dt) {
     handleTouches(dt);
 
     const bool recording = ui.recordArmed && engine_.playing();
-    if (recording && !wasRecording_) rememberForUndo();
+    updateTakeUndo(recording, dt);
     wasRecording_ = recording;
     engine_.setRecording(ui.recordArmed);
 
@@ -342,6 +342,8 @@ void App::handleButtons(double dt) {
             tapTempo();
         }
     }
+    // ZR and a click of the right stick: pick another mascot. ZL and the click is swing.
+    if (input_.pressed(Button::StickR) && input_.held(Button::ZR) && !ui.shift) openPetPicker();
     if (input_.pressed(Button::StickR) && ui.shift) {
         // Step through the useful swing amounts, then back to straight.
         const int percent = static_cast<int>(std::lround(engine_.swing() * 100.0f));
@@ -349,7 +351,6 @@ void App::handleButtons(double dt) {
         engine_.setSwing(static_cast<float>(next) / 100.0f);
         toast("swing " + std::to_string(next) + "%");
     }
-    if (input_.pressed(Button::StickR) && !ui.shift) openPetPicker();
 }
 
 void App::handleTouches(double dt) {
@@ -598,14 +599,46 @@ void App::saveProject(bool announce) {
     if (announce) toast(ok ? "saved" : "could not save to the sd card", ok ? 1.4f : 3.5f);
 }
 
-void App::rememberForUndo() {
-    undo_.valid = true;
-    undo_.pattern = engine_.currentPattern();
+void App::capturePattern(Snapshot& snapshot) const {
+    snapshot.valid = true;
+    snapshot.pattern = engine_.currentPattern();
     for (int pad = 0; pad < kNumPads; ++pad) {
         for (int index = 0; index < kNumSteps; ++index) {
-            undo_.steps[static_cast<size_t>(pad * kNumSteps + index)] = engine_.step(undo_.pattern, pad, index);
+            snapshot.steps[static_cast<size_t>(pad * kNumSteps + index)] = engine_.step(snapshot.pattern, pad, index);
         }
     }
+}
+
+bool App::patternChangedSince(const Snapshot& snapshot) const {
+    for (int pad = 0; pad < kNumPads; ++pad) {
+        for (int index = 0; index < kNumSteps; ++index) {
+            const Step& kept = snapshot.steps[static_cast<size_t>(pad * kNumSteps + index)];
+            const Step now = engine_.step(snapshot.pattern, pad, index);
+            if (now.velocity != kept.velocity || now.pitch != kept.pitch) return true;
+        }
+    }
+    return false;
+}
+
+void App::rememberForUndo() { capturePattern(undo_); }
+
+// A recording take can be taken back with undo. The picture of the pattern is
+// made when the take starts, but it only becomes the undo step once the take
+// has changed the pattern. Arming record without playing a note, as ZR does
+// on the way to the mascot picker, leaves alone what undo held before.
+void App::updateTakeUndo(bool recording, double dt) {
+    if (recording && !wasRecording_) capturePattern(takeStart_);
+    if (!takeStart_.valid) return;
+
+    if (patternChangedSince(takeStart_)) {
+        undo_ = takeStart_;
+        takeStart_.valid = false;
+        return;
+    }
+    // A hit reaches the pattern a moment after it was played, on the audio
+    // thread: keep looking for a little while after the take has stopped.
+    sinceTake_ = recording ? 0.0 : sinceTake_ + dt;
+    if (sinceTake_ > kTakeGraceSeconds) takeStart_.valid = false;
 }
 
 void App::undo() {
@@ -789,7 +822,10 @@ void App::runTour() {
     ui.helpOpen = false;
 
     // The mascots: the question of the first start, then the cat and the boombox at work.
+    // This part starts from a quiet pads screen, whatever the tour did before.
+    if (engine_.playing()) press(Button::Plus);
     engine_.drift().setOn(false);
+    ui.recordLatch = false;
     setModule(Module::Pads);
     ui.pet = Pet::Unset;
     openPetPicker();
@@ -803,7 +839,7 @@ void App::runTour() {
     shot("16-mascot-cat");
     press(Button::Plus);
 
-    press(Button::StickR);
+    press(Button::StickR, Button::ZR);  // the way back to the question
     press(Button::Right);
     press(Button::A);  // neither: the boombox
     ui.recordLatch = true;

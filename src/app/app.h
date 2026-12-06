@@ -152,6 +152,7 @@ private:
     void handleTouches(double dt);
     void updateAnimations(double dt);
     void updateAutosave(double dt);
+    void updateTakeUndo(bool recording, double dt);
     void draw();
     void drawToast();
     void runTour();
@@ -185,7 +186,14 @@ private:
         bool valid = false;
         int pattern = 0;
         std::array<Step, kNumPads * kNumSteps> steps;
-    } undo_;
+    };
+    void capturePattern(Snapshot& snapshot) const;
+    bool patternChangedSince(const Snapshot& snapshot) const;
+    Snapshot undo_;
+    // The pattern as it was when the running take began. It becomes the undo
+    // step once the take has changed the pattern, see updateTakeUndo().
+    Snapshot takeStart_;
+    double sinceTake_ = 0.0;  // seconds since that take stopped
 
     std::vector<double> taps_;  // times of recent tap tempo presses
     double exitHold_ = 0.0;     // how long plus and minus have been held together

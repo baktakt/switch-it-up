@@ -322,7 +322,7 @@ void PetPicker::draw(App& app) {
 
     const float footer = kPanel.bottom() - 34.0f;
     canvas.text(Font::Label, kTextSmall, "touch one, or d-pad and a", kPanel.x + 40.0f, footer, kInkSoft);
-    canvas.text(Font::Label, kTextSmall, "change your mind any time: click the right stick", kPanel.right() - 40.0f,
+    canvas.text(Font::Label, kTextSmall, "change your mind any time: zr + right stick click", kPanel.right() - 40.0f,
                 footer, kInkSoft, AlignX::Right);
 }
 

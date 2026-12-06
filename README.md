@@ -68,6 +68,7 @@ test on hardware and help when something goes wrong.
 | D-pad and B, Y, X, A | Pads 1 to 8 | Pads 9 to 16 |
 | L / R | Previous / next bank | Previous / next pattern |
 | ZR | Hold to record your hits | Hold and hit a pad to erase it |
+| ZR and right stick click | Pick your mascot | |
 | Left stick click | Tap the tempo | Metronome |
 | Right stick click | | Step through swing amounts |
 | + | Play / stop | Save |

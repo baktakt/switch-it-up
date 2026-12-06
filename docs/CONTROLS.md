@@ -13,8 +13,9 @@ On the console, touch `?` in the top bar to see this list in the app.
 | - | Next screen: pads, sequencer, drift | Undo |
 | L / R | Previous / next bank (a to d) | Previous / next pattern (1 to 8) |
 | ZR | Hold to record your hits while the beat plays | Hold and hit a pad to erase that pad from the pattern |
+| ZR and right stick click | Pick your mascot: dog, cat or neither | |
 | Left stick click | Tap the tempo | Metronome on / off |
-| Right stick click | Pick your mascot: dog, cat or neither | Next swing amount (50, 54, 58 ... 70 %, then back to 50) |
+| Right stick click | | Next swing amount (50, 54, 58 ... 70 %, then back to 50) |
 | + and - held together | Exit the app | |
 
 Good to know:
@@ -44,7 +45,9 @@ person. Dog people get a black Griffon Belge, cat people a Siamese, and
 everybody else a little boombox in the colour of the screen. Your pick sits in
 the top right corner and is remembered for the next start.
 
-To change it, click the right stick or keep a finger on the mascot.
+To change it, hold ZR and click the right stick, or keep a finger on the
+mascot. ZR is also the record button, but nothing is recorded as long as you
+play no pad, and undo keeps what it had.
 
 | Input | Action |
 | --- | --- |
