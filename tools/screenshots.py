@@ -25,6 +25,7 @@ PICTURES = {
     "10-help": "help",
     "11-pads-recording": "recording",
     "12-drift": "drift",
+    "15-mixer": "mixer",
 }
 
 

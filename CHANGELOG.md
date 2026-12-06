@@ -31,3 +31,13 @@ round of testing on real consoles.
   ring notes of the scale, a reverb called haze, and a pond to play notes on
   by touch or with ZL and the buttons. Its settings are saved with the
   project. `siu-render --drift` renders it to a WAV file.
+- Mixer screen (`mix` in the top bar): a fader for each pad of the bank,
+  group faders for the drums, drift, the metronome and the main output, and
+  meters. Faders glide, so moving one never clicks. Levels are saved with
+  the project.
+
+### Changed
+
+- `-` now walks through four screens: pads, sequencer, drift and mixer.
+- `Engine::setPadGain` and `Engine::setMasterGain` are replaced by fader
+  levels: `setPadLevel` and `setBusLevel`.

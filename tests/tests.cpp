@@ -638,14 +638,11 @@ void testOddNumbersAreIgnored() {
     engine->setTempo(infinity);
     engine->setSwing(nan);
     engine->setSwing(-infinity);
-    engine->setMasterGain(nan);
-    engine->setPadGain(0, nan);
     engine->setPadPan(0, infinity);
     engine->setPadPitch(0, nan);
     engine->setPadDecay(0, nan);
     CHECK_EQ(engine->tempo(), siu::kDefaultTempo);
     CHECK_EQ(engine->swing() * 100.0f, 50);
-    CHECK_EQ(engine->padGain(0) * 100.0f, 100);
     CHECK_EQ(engine->padPan(0) * 100.0f, 0);
     CHECK_EQ(engine->padPitch(0), 0);
     CHECK_EQ(engine->padDecay(0) * 100.0f, 100);
@@ -931,6 +928,167 @@ void testDriftInProject() {
     CHECK_EQ(third->drift().octave(), siu::drift::kMinOctave);
 }
 
+// ---- The mixer ---------------------------------------------------------------------
+
+// The output of one full velocity hit on pad 0, measured in the middle of a long tone.
+float padOutput(Engine& engine) {
+    std::vector<float> out(256 * 2);
+    engine.triggerPad(0, 1.0f);
+    engine.render(out.data(), 256);
+    const float value = out[2 * 128];
+    renderFrames(engine, 6000);  // let the tone end
+    return value;
+}
+
+void testMixGain() {
+    CHECK(siu::mixGain(0) == 0.0f);
+    CHECK(siu::mixGain(siu::kUnityMixLevel) == 1.0f);
+    CHECK(std::fabs(siu::mixGain(4) - 0.25f) < 1e-6f);
+    CHECK(siu::mixGain(siu::kMaxMixLevel) > 1.4f);
+    CHECK(siu::mixGain(-3) == 0.0f);
+    CHECK(siu::mixGain(99) == siu::mixGain(siu::kMaxMixLevel));
+    for (int level = 1; level <= siu::kMaxMixLevel; ++level) CHECK(siu::mixGain(level) > siu::mixGain(level - 1));
+}
+
+void testMixerLevels() {
+    auto engine = std::make_unique<Engine>();
+    const Sample tone = makeTone(4000, 0.25f);
+    engine->setPadSample(0, &tone);
+    for (int pad = 0; pad < siu::kNumPads; ++pad) CHECK_EQ(engine->padLevel(pad), siu::kUnityMixLevel);
+    for (int bus = 0; bus < siu::kNumBuses; ++bus) {
+        CHECK_EQ(engine->busLevel(static_cast<siu::Bus>(bus)), siu::kUnityMixLevel);
+    }
+
+    const float unity = padOutput(*engine);
+    CHECK(unity > 0.05f);
+
+    // A pad's own fader. A new hit starts at the new level right away.
+    engine->setPadLevel(0, 4);
+    CHECK(std::fabs(padOutput(*engine) - unity * 0.25f) < 1e-4f);
+    engine->setPadLevel(0, 0);
+    CHECK(padOutput(*engine) == 0.0f);
+    engine->setPadLevel(0, siu::kUnityMixLevel);
+
+    // Levels are clamped, odd pads and buses are ignored
+    engine->setPadLevel(0, 42);
+    CHECK_EQ(engine->padLevel(0), siu::kMaxMixLevel);
+    engine->setPadLevel(0, -1);
+    CHECK_EQ(engine->padLevel(0), 0);
+    engine->setPadLevel(-1, 3);
+    engine->setPadLevel(siu::kNumPads, 3);
+    CHECK_EQ(engine->padLevel(siu::kNumPads), 0);
+    engine->setBusLevel(static_cast<siu::Bus>(9), 3);
+    CHECK_EQ(engine->busLevel(static_cast<siu::Bus>(9)), 0);
+    engine->resetMix();
+    CHECK_EQ(engine->padLevel(0), siu::kUnityMixLevel);
+
+    // The bus faders glide, so let them settle before measuring.
+    engine->setBusLevel(siu::Bus::Drums, 4);
+    renderFrames(*engine, 4800);
+    CHECK(std::fabs(padOutput(*engine) - unity * 0.25f) < 1e-4f);
+    renderFrames(*engine, 64);
+    CHECK(engine->busPeak(siu::Bus::Drums) == 0.0f);  // the tone is over
+    engine->setBusLevel(siu::Bus::Drums, siu::kUnityMixLevel);
+    engine->setBusLevel(siu::Bus::Main, 4);
+    renderFrames(*engine, 4800);
+    CHECK(std::fabs(padOutput(*engine) - unity * 0.25f) < 1e-4f);
+    engine->setBusLevel(siu::Bus::Main, siu::kUnityMixLevel);
+    renderFrames(*engine, 4800);
+
+    // The drift bus turns the ambient machine down and leaves the drums alone.
+    engine->drift().setOn(true);
+    renderSeconds(*engine, 4.0f);
+    const Levels drone = renderSeconds(*engine, 1.0f);
+    CHECK(drone.rms > 0.005);
+    CHECK(engine->busPeak(siu::Bus::Drift) > 0.0f);
+    engine->setBusLevel(siu::Bus::Drift, 0);
+    renderSeconds(*engine, 0.2f);
+    const Levels quiet = renderSeconds(*engine, 1.0f);
+    CHECK(quiet.peak < 1e-6f);
+    CHECK(engine->busPeak(siu::Bus::Drift) < 1e-6f);
+    CHECK(std::fabs(padOutput(*engine) - unity) < 1e-4f);
+    engine->drift().setOn(false);
+    engine->setBusLevel(siu::Bus::Drift, siu::kUnityMixLevel);
+
+    // The click bus turns the metronome down
+    auto clicker = std::make_unique<Engine>();
+    clicker->setMetronome(true);
+    clicker->play();
+    std::vector<float> out(1000 * 2);
+    clicker->render(out.data(), 1000);
+    CHECK(clicker->busPeak(siu::Bus::Click) > 0.05f);
+    clicker->stop();
+    clicker->render(out.data(), 1000);
+    clicker->setBusLevel(siu::Bus::Click, 0);
+    renderFrames(*clicker, 4800);
+    clicker->play();
+    clicker->render(out.data(), 1000);
+    float loudest = 0.0f;
+    for (float v : out) loudest = std::max(loudest, std::fabs(v));
+    CHECK(loudest == 0.0f);
+}
+
+// Moving a fader while a sound plays must not click: the level glides.
+void testFaderGlides() {
+    auto engine = std::make_unique<Engine>();
+    const Sample tone = makeTone(48000, 0.4f);
+    engine->setPadSample(0, &tone);
+    engine->triggerPad(0, 1.0f);
+    std::vector<float> out(2048 * 2);
+    engine->render(out.data(), 2048);
+    const float unity = out[2 * 2047];
+
+    for (int pass = 0; pass < 2; ++pass) {
+        engine->render(out.data(), 2048);
+        const float before = out[2 * 2047];
+        CHECK(std::fabs(before - unity) < 1e-5f);
+        if (pass == 0) engine->setPadLevel(0, 0);
+        if (pass == 1) engine->setBusLevel(siu::Bus::Drums, 0);
+        engine->render(out.data(), 2048);
+        float biggestJump = std::fabs(out[0] - before);
+        for (int i = 1; i < 2048; ++i) biggestJump = std::max(biggestJump, std::fabs(out[2 * i] - out[2 * (i - 1)]));
+        CHECK(biggestJump < before * 0.01f);
+        CHECK(std::fabs(out[2 * 2047]) < before * 0.02f);  // and gets there in about 10 ms
+        engine->setPadLevel(0, siu::kUnityMixLevel);
+        engine->setBusLevel(siu::Bus::Drums, siu::kUnityMixLevel);
+        renderFrames(*engine, 4800);
+    }
+}
+
+void testMixInProject() {
+    auto first = std::make_unique<Engine>();
+    first->setPadLevel(0, 3);
+    first->setPadLevel(63, 10);
+    first->setBusLevel(siu::Bus::Drums, 7);
+    first->setBusLevel(siu::Bus::Drift, 2);
+    first->setBusLevel(siu::Bus::Click, 0);
+    first->setBusLevel(siu::Bus::Main, 9);
+    const std::string text = siu::serializeProject(*first);
+    CHECK(text.find("mix pad 1 3\n") != std::string::npos);
+    CHECK(text.find("mix pad 2 ") == std::string::npos);  // pads at 8 are left out
+
+    auto second = std::make_unique<Engine>();
+    second->setPadLevel(5, 1);  // must be reset by loading
+    std::string error;
+    CHECK(siu::parseProject(*second, text, &error));
+    CHECK_EQ(second->padLevel(0), 3);
+    CHECK_EQ(second->padLevel(5), siu::kUnityMixLevel);
+    CHECK_EQ(second->padLevel(63), 10);
+    CHECK_EQ(second->busLevel(siu::Bus::Drums), 7);
+    CHECK_EQ(second->busLevel(siu::Bus::Drift), 2);
+    CHECK_EQ(second->busLevel(siu::Bus::Click), 0);
+    CHECK_EQ(second->busLevel(siu::Bus::Main), 9);
+
+    // A project from before the mixer plays everything as it is, odd values are clamped or skipped
+    CHECK(siu::parseProject(*second, "switch-it-up project 1\ntempo 100\n", &error));
+    CHECK_EQ(second->padLevel(0), siu::kUnityMixLevel);
+    CHECK_EQ(second->busLevel(siu::Bus::Drift), siu::kUnityMixLevel);
+    CHECK(siu::parseProject(*second, "switch-it-up project 1\nmix pad 99 3\nmix pad 2 -4\nmix drums 77\nmix bogus 1\n",
+                            &error));
+    CHECK_EQ(second->padLevel(1), 0);
+    CHECK_EQ(second->busLevel(siu::Bus::Drums), siu::kMaxMixLevel);
+}
+
 void testFiles() {
     const std::string root = tempDirectory();
     const std::string nested = root + "/a/b";
@@ -1154,6 +1312,10 @@ const TestCase kTests[] = {
     {"drift fireflies and notes", testDriftFirefliesAndNotes},
     {"drift plays under the beat", testDriftPlaysUnderTheBeat},
     {"drift in a project", testDriftInProject},
+    {"mix gain", testMixGain},
+    {"mixer levels", testMixerLevels},
+    {"fader glides", testFaderGlides},
+    {"mix in a project", testMixInProject},
     {"files", testFiles},
     {"log", testLog},
     {"input buttons and sticks", testInputButtons},

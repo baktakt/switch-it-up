@@ -10,7 +10,7 @@ On the console, touch `?` in the top bar to see this list in the app.
 | Input | Action | With ZL held |
 | --- | --- | --- |
 | + | Play / stop | Save the project |
-| - | Next screen: pads, sequencer, drift | Undo |
+| - | Next screen: pads, sequencer, drift, mixer | Undo |
 | L / R | Previous / next bank (a to d) | Previous / next pattern (1 to 8) |
 | ZR | Hold to record your hits while the beat plays | Hold and hit a pad to erase that pad from the pattern |
 | Left stick click | Tap the tempo | Metronome on / off |
@@ -30,7 +30,7 @@ Good to know:
 
 | Touch | Action |
 | --- | --- |
-| `pads`, `seq`, `drift` | Switch screen. A dot on `drift` means the drone is playing |
+| `pads`, `seq`, `drift`, `mix` | Switch screen. A dot on `drift` means the drone is playing |
 | Triangle or square | Play / stop |
 | Dot | Arm recording. Stays armed until you touch it again, so both hands are free |
 | Arrows next to bpm, swing, pattern, bank | One step down or up. Hold the bpm or swing arrows to keep counting |
@@ -110,6 +110,39 @@ pads or the sequencer.
 A firefly rings the line it floats over when it glows. A change of key or
 scale makes the drone glide to the new chord instead of jumping.
 
+## Mixer screen
+
+The mixer sets how loud things are. On the left are the sixteen pads of the
+current bank, pads 1 to 8 on top and 9 to 16 below; L and R show another
+bank. On the right are the group faders:
+
+| Fader | What it turns up or down |
+| --- | --- |
+| drums | All pads together, played by hand or by the sequencer |
+| drift | Everything the ambient machine plays: drone, bells and haze |
+| click | The metronome |
+| main | Everything, just before the limiter |
+
+Faders go from 0 (silent) to 10. At 8, marked with a small tick, a sound
+plays as it is; 9 and 10 make it louder. A pad strip lights up in the colour
+of its sound when it plays, and the group faders have a meter next to them.
+The levels are saved with the project.
+
+| Input | Action |
+| --- | --- |
+| D-pad left / right | Pick a fader |
+| D-pad up / down, X / Y | Louder / softer |
+| A | Play the pad of the picked strip. On `drift`: drone on / off. On `click`: metronome on / off |
+
+| Touch | Action |
+| --- | --- |
+| Touch or drag a fader | Set its level: the knob jumps to your finger and follows it |
+| Tap the name of a pad | Hear the pad and pick its strip |
+
+The drone level and sparkle on the drift screen balance the drone against the
+fireflies' bells; the `drift` fader sets how loud all of drift sits under the
+beat.
+
 ## Desktop build
 
 The desktop build is for development. The keyboard stands in for the buttons
@@ -118,7 +151,7 @@ the same positions as on a Switch.
 
 | Keys | Stands in for |
 | --- | --- |
-| `Z X C V`, `A S D F`, `Q W E R`, `1 2 3 4` | Pads 1 to 16, bottom row first. On the drift screen, the notes of the pond from the bottom up |
+| `Z X C V`, `A S D F`, `Q W E R`, `1 2 3 4` | Pads 1 to 16, bottom row first. On the drift screen, the notes of the pond from the bottom up. On the mixer, they play the pads too |
 | Arrow keys | D-pad |
 | `L K I J` | A, B, X, Y |
 | `U` / `O` | L / R |
