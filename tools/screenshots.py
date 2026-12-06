@@ -24,6 +24,7 @@ PICTURES = {
     "04-sequencer-playing": "sequencer",
     "10-help": "help",
     "11-pads-recording": "recording",
+    "11b-sound-browser": "sounds",
     "12-drift": "drift",
 }
 

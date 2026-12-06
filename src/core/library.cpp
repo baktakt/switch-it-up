@@ -9,9 +9,8 @@ namespace siu {
 namespace {
 
 // The order a drummer expects. Anything else follows alphabetically.
-const char* const kCategoryOrder[] = {"kicks",  "snares", "claps", "hats",  "cymbals", "toms",
-                                      "percussion", "bass", "tones", "voices", "fx",      "ambient",
-                                      "loops"};
+const char* const kCategoryOrder[] = {"kicks", "snares", "claps",  "hats", "cymbals", "toms", "percussion",
+                                      "bass",  "tones",  "voices", "fx",   "ambient", "loops"};
 
 int categoryRank(const std::string& category) {
     int rank = 0;

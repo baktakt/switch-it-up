@@ -29,6 +29,10 @@ const Line kEverywhere[] = {
     {"zl + right stick click", "more swing"},
     {"zl + plus", "save"},
     {"zl + minus", "undo"},
+};
+
+// Drift has no pads on the screen, so this one is left out there.
+const Line kWithPads[] = {
     {"right stick click", "another sound for the pad"},
 };
 
@@ -47,7 +51,7 @@ const Line kSequencer[] = {
 const Line kDrift[] = {
     {"a", "drone on or off"},
     {"d-pad", "pick a control"},
-    {"x  y", "more or less"},
+    {"x  y", "more, less, another sound"},
     {"b", "ring the root note"},
     {"zl + d-pad", "notes 1 to 4 of the scale"},
     {"zl + b  y  x  a", "notes 5 to 8"},
@@ -101,7 +105,8 @@ void HelpOverlay::draw(App& app) {
     const float captionY = kPanel.y + 86.0f;
     const float firstLineY = kPanel.y + 124.0f;
     canvas.text(Font::Label, kTextSmall, "everywhere", left, captionY, app.accent());
-    drawLines(canvas, kEverywhere, left, firstLineY, 204.0f);
+    const float afterEverywhere = drawLines(canvas, kEverywhere, left, firstLineY, 204.0f);
+    if (app.ui.module != Module::Drift) drawLines(canvas, kWithPads, left, afterEverywhere, 204.0f);
 
     if (app.ui.module == Module::Drift) {
         canvas.text(Font::Label, kTextSmall, "in drift", right, captionY, kPink);

@@ -22,10 +22,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install SDL2
+      - name: Install SDL2 and libcurl
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build libsdl2-dev libsdl2-ttf-dev
+          sudo apt-get install -y --no-install-recommends ninja-build libsdl2-dev libsdl2-ttf-dev libcurl4-openssl-dev
 
       - name: Build
         run: |
@@ -41,7 +41,31 @@ jobs:
           SDL_AUDIODRIVER: dummy
         run: |
           ./build/desktop/switch-it-up --tour tour --data tour-data
-          test "$(ls tour/*.bmp | wc -l)" -eq 14
+          # Every picture the tour takes must be there.
+          test "$(ls tour/*.bmp | wc -l)" -eq "$(grep -c 'shot("' src/app/app.cpp)"
+
+      - name: Download sounds the way the app does
+        run: |
+          # A library of two sounds from the built-in kits, served from this machine.
+          mkdir -p library/sounds/kicks library/sounds/voices kits sound-data
+          ./build/desktop/siu-render --kits kits
+          cp "$(ls kits/*.wav | head -n 1)" library/sounds/kicks/one.wav
+          cp "$(ls kits/*.wav | tail -n 1)" library/sounds/voices/two.wav
+          {
+            printf 'switch-it-up sounds 1\n'
+            printf 'sound\tsounds/kicks/one.wav\t%s\t100\tci\tCC0-1.0\n' "$(stat -c %s library/sounds/kicks/one.wav)"
+            printf 'sound\tsounds/voices/two.wav\t%s\t100\tci\tCC-BY-4.0\n' "$(stat -c %s library/sounds/voices/two.wav)"
+          } > library/index.txt
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory library &
+          sleep 2
+          echo "http://127.0.0.1:8765/" > sound-data/sound-source.txt
+          ./build/desktop/siu-sounds sound-data sounds/kicks/one.wav sounds/voices/two.wav
+          cmp library/index.txt sound-data/library/index.txt
+          cmp library/sounds/kicks/one.wav sound-data/library/sounds/kicks/one.wav
+          cmp library/sounds/voices/two.wav sound-data/library/sounds/voices/two.wav
+          # A sound the library does not have must fail, and leave no file behind.
+          if ./build/desktop/siu-sounds sound-data sounds/kicks/missing.wav; then exit 1; fi
+          test ! -e sound-data/library/sounds/kicks/missing.wav
 
       - name: Keep the pictures of the tour
         uses: actions/upload-artifact@v7

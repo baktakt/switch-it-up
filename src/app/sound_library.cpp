@@ -1,7 +1,7 @@
 #include "app/sound_library.h"
 
-#include <algorithm>
 #include <sys/stat.h>
+#include <algorithm>
 
 #include "app/http.h"
 #include "core/files.h"

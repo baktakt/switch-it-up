@@ -29,11 +29,11 @@ namespace siu {
 constexpr const char* kDefaultSoundSource = "https://raw.githubusercontent.com/baktakt/switch-it-up-sounds/main/";
 
 enum class IndexState {
-    None,      // nothing to show yet
-    Loading,   // asking the network, maybe with an older list on screen
-    Fresh,     // downloaded this run
-    Cached,    // the network failed, this is the list from last time
-    Failed,    // the network failed and there is no list from before
+    None,     // nothing to show yet
+    Loading,  // asking the network, maybe with an older list on screen
+    Fresh,    // downloaded this run
+    Cached,   // the network failed, this is the list from last time
+    Failed,   // the network failed and there is no list from before
 };
 
 class SoundLibrary {
@@ -109,11 +109,11 @@ private:
     std::thread worker_;
     std::mutex mutex_;
     std::condition_variable wake_;
-    std::deque<Job> jobs_;              // guarded by mutex_
-    std::vector<Result> results_;       // guarded by mutex_
-    std::string newIndexText_;          // guarded by mutex_
-    bool newIndex_ = false;             // guarded by mutex_
-    bool newIndexFresh_ = false;        // guarded by mutex_
+    std::deque<Job> jobs_;         // guarded by mutex_
+    std::vector<Result> results_;  // guarded by mutex_
+    std::string newIndexText_;     // guarded by mutex_
+    bool newIndex_ = false;        // guarded by mutex_
+    bool newIndexFresh_ = false;   // guarded by mutex_
     std::atomic<int> pending_{0};
     std::atomic<bool> stop_{false};
 };

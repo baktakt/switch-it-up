@@ -84,8 +84,7 @@ Rect SoundBrowser::categoryRect(int index) {
     const int column = index / kCategoryRows;
     const int row = index % kCategoryRows;
     return {kCategoryX + static_cast<float>(column) * (kCategoryWidth + kCategoryGap),
-            kCategoryTop + static_cast<float>(row) * (kCategoryHeight + kCategoryGap), kCategoryWidth,
-            kCategoryHeight};
+            kCategoryTop + static_cast<float>(row) * (kCategoryHeight + kCategoryGap), kCategoryWidth, kCategoryHeight};
 }
 
 Rect SoundBrowser::rowRect(int visibleRow) {
@@ -247,7 +246,11 @@ void SoundBrowser::clampScroll() {
 }
 
 void SoundBrowser::say(const std::string& message) {
+    // Some messages come from the network library, in its own capitals. The screen speaks lowercase.
     message_ = message;
+    for (char& c : message_) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
     messageTime_ = 5.0f;
 }
 
@@ -268,8 +271,8 @@ void SoundBrowser::tryEntry(App& app, int index) {
         app.engine().triggerPad(pad_, 0.9f);
         return;
     }
-    waitingDownload_ = entry.source.kind == PadSourceKind::Library &&
-                       !app.library().downloaded(entry.source.path, entry.bytes);
+    waitingDownload_ =
+        entry.source.kind == PadSourceKind::Library && !app.library().downloaded(entry.source.path, entry.bytes);
     waitingTicket_ = app.library().request(pad_, entry.source, true);
     waitingSource_ = entry.source;
     waitingLabel_ = entry.label;
@@ -476,8 +479,8 @@ void SoundBrowser::draw(App& app) {
     // The sounds of that kind.
     const Category& shown = categories_[static_cast<size_t>(category_)];
     if (entries_.empty()) {
-        const char* line = shown.kind == Category::Card ? "no wav files in your samples folder yet"
-                                                         : "nothing here yet";
+        const char* line =
+            shown.kind == Category::Card ? "no wav files in your samples folder yet" : "nothing here yet";
         canvas.text(Font::Label, kTextBody, line, kList.centerX(), kList.y + 90.0f, kInkSoft, AlignX::Center);
     }
     const int first = firstVisibleRow();
@@ -520,9 +523,9 @@ void SoundBrowser::draw(App& app) {
         const float track = kList.h - 6.0f;
         const float barHeight = std::max(40.0f, track * kList.h / total);
         const float progress = static_cast<float>(first) * kRowHeight / (total - kList.h);
-        canvas.roundRect({kList.right() + 10.0f, kList.y + (track - barHeight) * std::min(1.0f, progress), 6.0f,
-                          barHeight},
-                         3.0f, kPuttyDark);
+        canvas.roundRect(
+            {kList.right() + 10.0f, kList.y + (track - barHeight) * std::min(1.0f, progress), 6.0f, barHeight}, 3.0f,
+            kPuttyDark);
     }
 
     // What is going on, then cancel and keep.

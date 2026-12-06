@@ -868,7 +868,7 @@ void App::runTour() {
     advance(120, idle);
     shot("07-sequencer-bank-b");
 
-    press(Button::Minus);  // back to the pads
+    setModule(Module::Pads);  // back to the pads, however many screens there are
     advance(10, idle);
     press(Button::StickL, Button::ZL);  // metronome on: shows a toast
     advance(20, idle);
@@ -895,6 +895,39 @@ void App::runTour() {
     press(Button::Plus);  // stop
     ui.recordLatch = false;
 
+    // The sound browser, opened by a finger that rests on a pad. A corner of the
+    // library stands in for the one online, with three of its kicks already on the card.
+    const auto onCard = [this](const char* path, size_t bytes, const Sample& from) {
+        const std::string target = library_.libraryPath(path);
+        makeDirectories(target.substr(0, target.find_last_of('/')));
+        std::vector<float> audio = from.data;
+        audio.resize((bytes - 44) / 2, 0.0f);  // exactly the size the list promises
+        saveWav16(target, audio.data(), static_cast<int>(audio.size()) / from.channels, from.channels, from.rate);
+    };
+    onCard("sounds/kicks/808.wav", 53782, sounds_.kit(0).sounds[0].sample);
+    onCard("sounds/kicks/ada.wav", 9816, sounds_.kit(1).sounds[0].sample);
+    onCard("sounds/kicks/boom.wav", 329188, sounds_.kit(0).sounds[3].sample);
+    library_.useIndex(kTourLibrary, IndexState::Fresh);
+    advance(60, idle);
+
+    const Rect kickPad = PadsScreen::padRect(0);
+    advance(30, touchAt(kickPad.centerX(), kickPad.centerY()));  // a finger rests on the kick
+    shot("11a-pads-hold");
+    advance(10, touchAt(kickPad.centerX(), kickPad.centerY()));  // long enough: the browser opens
+    advance(4, idle);
+    const Rect firstRow = SoundBrowser::rowRect(0);
+    advance(2, touchAt(firstRow.centerX(), firstRow.centerY()));  // try the 808
+    advance(1, idle);
+    while (library_.busy()) SDL_Delay(1);  // the worker reads the file in its own time
+    advance(2, idle);
+    press(Button::Down);
+    press(Button::Down);
+    shot("11b-sound-browser");
+
+    press(Button::X);  // keep it
+    advance(20, idle);
+    shot("11c-pads-new-sound");
+
     // The ambient machine: a drone in a minor, fireflies, and a finger on the pond.
     setModule(Module::Drift);
     engine_.drift().setKey(9);
@@ -909,49 +942,14 @@ void App::runTour() {
     for (int i = 0; i < 16; ++i) advance(1, touchAt(pond.x + 300.0f + 4.0f * i, pond.y + 200.0f + 12.0f * i));
     press(Button::Down);
     press(Button::Down);
-    press(Button::X);
+    press(Button::Down);
+    press(Button::X);  // the next drone sound
     advance(4, touchAt(pond.x + 364.0f, pond.y + 392.0f));
     shot("13-drift-playing");
 
     ui.helpOpen = true;
     advance(30, idle);
     shot("14-drift-help");
-    ui.helpOpen = false;
-
-    // The sound browser. A corner of the library stands in for the one online,
-    // with three of its kicks already on the card.
-    const auto onCard = [this](const char* path, size_t bytes, const Sample& from) {
-        const std::string target = library_.libraryPath(path);
-        makeDirectories(target.substr(0, target.find_last_of('/')));
-        std::vector<float> audio = from.data;
-        audio.resize((bytes - 44) / 2, 0.0f);  // exactly the size the list promises
-        saveWav16(target, audio.data(), static_cast<int>(audio.size()) / from.channels, from.channels, from.rate);
-    };
-    onCard("sounds/kicks/808.wav", 53782, sounds_.kit(0).sounds[0].sample);
-    onCard("sounds/kicks/ada.wav", 9816, sounds_.kit(1).sounds[0].sample);
-    onCard("sounds/kicks/boom.wav", 329188, sounds_.kit(0).sounds[3].sample);
-    library_.useIndex(kTourLibrary, IndexState::Fresh);
-    engine_.drift().setOn(false);
-    setModule(Module::Pads);
-    advance(90, idle);
-
-    const Rect kickPad = PadsScreen::padRect(0);
-    advance(30, touchAt(kickPad.centerX(), kickPad.centerY()));  // a finger rests on the kick
-    shot("15-pads-hold");
-    advance(10, touchAt(kickPad.centerX(), kickPad.centerY()));  // long enough: the browser opens
-    advance(4, idle);
-    const Rect firstRow = SoundBrowser::rowRect(0);
-    advance(2, touchAt(firstRow.centerX(), firstRow.centerY()));  // try the 808
-    advance(1, idle);
-    while (library_.busy()) SDL_Delay(1);  // the worker reads the file in its own time
-    advance(2, idle);
-    press(Button::Down);
-    press(Button::Down);
-    shot("16-sound-browser");
-
-    press(Button::X);  // keep it
-    advance(20, idle);
-    shot("17-pads-new-sound");
     running_ = false;
 }
 

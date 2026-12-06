@@ -51,7 +51,7 @@ public:
 
     static Rect pondRect();
     static Rect powerRect();
-    static Rect controlRect(int control);  // 1..kDriftControls-1, 0 is the power chip
+    static Rect controlRect(int control);  // 0 is the power chip, then the controls in rows of two
 
 private:
     float rungFlash_[drift::kMaxRungs] = {};
@@ -86,14 +86,14 @@ public:
     // The pad's saved sound finished loading while the panel was open on it.
     void padRestored(App& app, const PadSource& source);
 
-    static Rect rowRect(int visibleRow);    // the rows of the list, top to bottom
-    static Rect categoryRect(int index);    // the kinds of sound on the left
+    static Rect rowRect(int visibleRow);  // the rows of the list, top to bottom
+    static Rect categoryRect(int index);  // the kinds of sound on the left
     static Rect keepRect();
 
 private:
     struct Category {
         enum Kind { Library, Card, Kit } kind = Library;
-        std::string key;    // the folder in the library, "card", "kit0" or "kit1"
+        std::string key;  // the folder in the library, "card", "kit0" or "kit1"
         std::string label;
     };
     struct Entry {
@@ -101,7 +101,7 @@ private:
         std::string detail;  // author, license and length
         PadSource source;
         SoundTag tag = SoundTag::None;
-        size_t bytes = 0;    // library sounds: the size the list promises
+        size_t bytes = 0;  // library sounds: the size the list promises
     };
 
     void rebuildCategories(App& app);
