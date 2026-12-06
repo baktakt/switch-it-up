@@ -6,6 +6,9 @@
   This guide does not cover setting that up, and nothing here changes the
   system software of the console.
 - A way to put a file on the SD card.
+- Wi-Fi on the console if you want sounds from the
+  [sound library](https://github.com/baktakt/switch-it-up-sounds). Everything
+  else works without a network.
 - `switch-it-up.nro`, from a release, from the latest green run of the
   [build workflow](https://github.com/baktakt/switch-it-up/actions/workflows/build.yml)
   (artifact `switch-it-up-nro`), or [built from source](../README.md#build-from-source).
@@ -59,8 +62,49 @@ The app keeps everything in its own folder:
 | `/switch/switch-it-up/samples/` | Your WAV files. The first 32, in alphabetical order, load onto banks c and d. |
 | `/switch/switch-it-up/settings.txt` | What you picked for yourself: the mascot. Plain text. Delete it and the app asks again. |
 | `/switch/switch-it-up/log.txt` | What the app did the last time it ran: how it started, what it loaded, how smoothly it drew. Attach it to bug reports. |
+| `/switch/switch-it-up/pad-sounds.txt` | Which sound you chose for which pad in the sound browser. Plain text. Delete it and all pads play their own sounds again. |
+| `/switch/switch-it-up/library/` | The sounds you tried from the sound library, and the list of what the library has. Safe to delete: the app downloads again what it needs. |
 
 To uninstall, delete the `switch-it-up` folder.
+
+## Sounds from the library
+
+Hold a finger on a pad, or press the right stick in, to open the sound
+browser. The first time, the app downloads the list of the
+[sound library](https://github.com/baktakt/switch-it-up-sounds), a text file
+of a few kilobytes. A sound is downloaded when you try it. Most are well
+under a megabyte, the longest loops a few megabytes.
+
+The app talks to one address only, `raw.githubusercontent.com`, where the
+library's files are, over HTTPS. A download is a plain request for a file: it
+carries the name and version of the app and nothing about you or your
+console. The app does not go online at all until you open the sound browser,
+unless a sound you chose earlier has gone missing from the card.
+
+To have the sounds without Wi-Fi on the console, copy the `sounds` folder and
+`index.txt` of the library into `/switch/switch-it-up/library/` with a
+computer. The browser then lists them as sounds that are on your card.
+
+### Sounds from another library
+
+Anyone can run a library: it is a folder of WAV files and a list, served over
+HTTPS. The [sound library](https://github.com/baktakt/switch-it-up-sounds)
+explains the layout. To use another one, put its address in a text file
+called `sound-source.txt` next to the app:
+
+```
+/switch/switch-it-up/sound-source.txt
+```
+
+```
+https://raw.githubusercontent.com/your-name/your-sounds/main/
+```
+
+The app picks the address up the next time it starts and reads `index.txt`
+from there when you open the sound browser. Delete the file to go back to
+the library the app was built for. Only use libraries
+you trust: the app checks every file it downloads before it plays it, but
+what the sounds are is up to whoever runs the library.
 
 ## Checklist for a test on hardware
 
@@ -91,6 +135,16 @@ minutes are enough:
     Menu. Start the app again: your beat is still there.
 11. **Your samples.** Put a few WAV files in the `samples` folder. They show
     up on bank c the next time the app starts.
+12. **Sound library.** With Wi-Fi on, hold a pad until the sound browser
+    opens. The list of kinds fills in after a moment. Try a sound with a
+    ring at the end of its line: it downloads, plays, and the ring becomes a
+    dot. Press keep, leave the app and start it again: the pad still plays
+    the new sound. Then turn on flight mode and open the browser again: the
+    sounds with a dot still play. Downloads have not been tried on a real
+    console yet, so this is the report we need most.
+13. **Drift sounds.** On the drift screen, start the drone and step through
+    the drone sounds and the bell sounds. Listen for clicks when the drone
+    changes and for crackles with all six fireflies flying.
 
 When you [report what you found](https://github.com/baktakt/switch-it-up/issues/new/choose),
 please include the console model (original, Lite or OLED), the firmware and
@@ -121,6 +175,26 @@ Start a game with R held for the full amount.
 **My samples do not show up.** They need to be WAV files (PCM or float, not
 compressed) directly inside `/switch/switch-it-up/samples/`, not in a
 subfolder. Only the first 32 are loaded. Look on banks c and d.
+
+**"could not reach the sound library".** The console is offline, the network
+blocks GitHub, or the library is not there. The built-in kits, the files on
+your card and every library sound you used before still work. `log.txt` has a
+line that starts with `sound index:` and says what went wrong.
+
+**A sound from the library does not load.** The line at the bottom of the
+browser says why. "not downloaded yet" means the console is offline and the
+sound was never on the card. "the download was incomplete" is worth a second
+try.
+
+**"the memory for sounds is full".** Every sound you try stays in memory until
+the app closes. After a long session of trying long sounds, or in applet
+mode, that memory runs out. The sounds on the pads keep working. Restart the
+app to try more.
+
+**"1 pad sound could not be loaded" when the app starts.** A sound you chose
+is no longer on the card and could not be downloaded again, or a file was
+removed from the `samples` folder. The pad plays its own sound until the
+chosen one is back.
 
 **"memory full: some samples were skipped".** The samples together are larger
 than the memory the app may use for them. Use fewer or shorter files, mono

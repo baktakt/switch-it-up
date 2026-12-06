@@ -3,6 +3,7 @@
 #pragma once
 
 #include "app/app.h"
+#include "app/sound_browser.h"  // the largest piece has a header of its own
 
 namespace siu {
 
@@ -51,7 +52,7 @@ public:
 
     static Rect pondRect();
     static Rect powerRect();
-    static Rect controlRect(int control);  // 1..kDriftControls-1, 0 is the power chip
+    static Rect controlRect(int control);  // 0 is the power chip, then the controls in rows of two
 
 private:
     float rungFlash_[drift::kMaxRungs] = {};

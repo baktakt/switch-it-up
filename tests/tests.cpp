@@ -2,20 +2,24 @@
 // audio engine, the file formats and the input handling. No test framework
 // needed: build the `siu-tests` target and run it, or use `ctest`.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "app/input.h"
 #include "app/pet_sprites.h"
+#include "app/sound_library.h"
 #include "core/drift.h"
 #include "core/engine.h"
 #include "core/files.h"
 #include "core/kits.h"
+#include "core/library.h"
 #include "core/log.h"
 #include "core/project.h"
 #include "core/settings.h"
@@ -928,6 +932,227 @@ void testDriftFirefliesAndNotes() {
     CHECK(!drift.firefly(2).visible);
 }
 
+// Renders `seconds` of audio and keeps it, left and right interleaved.
+std::vector<float> captureSeconds(Engine& engine, float seconds) {
+    const int frames = static_cast<int>(seconds * siu::kSampleRate);
+    std::vector<float> out(static_cast<size_t>(frames) * 2);
+    for (int done = 0; done < frames; done += 512) {
+        engine.render(out.data() + static_cast<size_t>(done) * 2, std::min(512, frames - done));
+    }
+    return out;
+}
+
+double rmsOf(const std::vector<float>& audio) {
+    double sum = 0.0;
+    for (float v : audio) sum += static_cast<double>(v) * v;
+    return audio.empty() ? 0.0 : std::sqrt(sum / static_cast<double>(audio.size()));
+}
+
+// How different two recordings of the same length are: the level of what is left when one is taken from the other.
+double differenceOf(const std::vector<float>& a, const std::vector<float>& b) {
+    std::vector<float> rest(a.size());
+    for (size_t i = 0; i < a.size() && i < b.size(); ++i) rest[i] = a[i] - b[i];
+    return rmsOf(rest);
+}
+
+// The biggest jump from one frame to the next, on either side. A click is a big one.
+float largestStep(const std::vector<float>& audio) {
+    float largest = 0.0f;
+    for (size_t i = 2; i < audio.size(); ++i) largest = std::max(largest, std::fabs(audio[i] - audio[i - 2]));
+    return largest;
+}
+
+void testDriftSounds() {
+    using namespace siu::drift;
+
+    // The settings go round in a circle, and every sound has a name of its own.
+    auto engine = std::make_unique<Engine>();
+    siu::Drift& drift = engine->drift();
+    CHECK_EQ(drift.droneSound(), 0);
+    CHECK_EQ(drift.bellSound(), 0);
+    drift.setDroneSound(-1);
+    CHECK_EQ(drift.droneSound(), kNumDroneSounds - 1);
+    drift.setDroneSound(kNumDroneSounds);
+    CHECK_EQ(drift.droneSound(), 0);
+    drift.setBellSound(-1);
+    CHECK_EQ(drift.bellSound(), kNumBellSounds - 1);
+    drift.setBellSound(kNumBellSounds);
+    CHECK_EQ(drift.bellSound(), 0);
+    for (int a = 0; a < kNumDroneSounds; ++a) {
+        CHECK(std::strlen(droneSoundName(a)) > 0);
+        for (int b = a + 1; b < kNumDroneSounds; ++b) CHECK(std::strcmp(droneSoundName(a), droneSoundName(b)) != 0);
+    }
+    for (int a = 0; a < kNumBellSounds; ++a) {
+        CHECK(std::strlen(bellSoundName(a)) > 0);
+        for (int b = a + 1; b < kNumBellSounds; ++b) CHECK(std::strcmp(bellSoundName(a), bellSoundName(b)) != 0);
+    }
+    CHECK(std::strcmp(droneSoundName(99), droneSoundName(kNumDroneSounds - 1)) == 0);  // clamped, never out of bounds
+    CHECK(std::strcmp(bellSoundName(-5), bellSoundName(0)) == 0);
+
+    // Every drone sound plays, stays under the limiter, is about as loud as
+    // the first one and is not the first one under another name. Bright and
+    // dark, high and low: none of them may run away.
+    std::vector<float> firstDrone;
+    double firstLevel = 0.0;
+    for (int sound = 0; sound < kNumDroneSounds; ++sound) {
+        auto player = std::make_unique<Engine>();
+        siu::Drift& machine = player->drift();
+        machine.setFireflies(0);
+        machine.setHaze(0);
+        machine.setDroneSound(sound);
+        machine.setOn(true);
+        CHECK_EQ(machine.droneSound(), sound);
+        renderSeconds(*player, 6.0f);
+        const std::vector<float> steady = captureSeconds(*player, 2.0f);
+        const double level = rmsOf(steady);
+        bool finite = true;
+        for (float v : steady) finite = finite && std::isfinite(v);
+        CHECK(finite);
+        CHECK(level > 0.02);
+        if (sound == 0) {
+            firstDrone = steady;
+            firstLevel = level;
+        } else {
+            CHECK(level > 0.7 * firstLevel && level < 1.4 * firstLevel);  // within 3 dB
+            CHECK(differenceOf(steady, firstDrone) > 0.2 * firstLevel);
+        }
+
+        for (int tone : {0, kMaxLevel}) {
+            for (int octave : {kMinOctave, kMaxOctave}) {
+                machine.setTone(tone);
+                machine.setOctave(octave);
+                machine.setMotion(kMaxLevel);
+                machine.setLevel(kMaxLevel);
+                const Levels pushed = renderSeconds(*player, 1.5f);
+                CHECK(pushed.finite);
+                CHECK(pushed.rms > 0.01);
+                CHECK(pushed.peak <= 0.92f + 1e-4f);
+            }
+        }
+    }
+
+    // Another sound while the drone plays: it dips for a moment and comes
+    // back as the new one, without a click.
+    for (int sound = 1; sound < kNumDroneSounds; ++sound) {
+        auto player = std::make_unique<Engine>();
+        siu::Drift& machine = player->drift();
+        machine.setFireflies(0);
+        machine.setHaze(0);
+        machine.setOn(true);
+        renderSeconds(*player, 6.0f);
+        const std::vector<float> before = captureSeconds(*player, 0.25f);
+        machine.setDroneSound(sound);
+        const std::vector<float> during = captureSeconds(*player, 0.25f);
+        const std::vector<float> after = captureSeconds(*player, 0.25f);
+        CHECK(largestStep(during) <= 1.25f * std::max(largestStep(before), largestStep(after)));
+        // The quietest three milliseconds of the change are close to silence.
+        double quietest = 1.0;
+        for (size_t start = 0; start + 288 <= during.size(); start += 96) {
+            quietest = std::min(quietest, rmsOf(std::vector<float>(during.begin() + static_cast<long>(start),
+                                                                   during.begin() + static_cast<long>(start) + 288)));
+        }
+        CHECK(quietest < 0.1 * rmsOf(before));
+        CHECK(rmsOf(after) > 0.5 * rmsOf(before));  // and it came back
+    }
+
+    // A sound picked while the drone is silent is the one it starts with: no
+    // trace of the old one, not even in the first moments of the fade-in.
+    {
+        auto early = std::make_unique<Engine>();
+        auto late = std::make_unique<Engine>();
+        for (Engine* player : {early.get(), late.get()}) {
+            player->drift().setFireflies(0);
+            player->drift().setHaze(0);
+        }
+        early->drift().setDroneSound(2);
+        renderSeconds(*early, 1.0f);
+        renderSeconds(*late, 1.0f);
+        late->drift().setDroneSound(2);
+        early->drift().setOn(true);
+        late->drift().setOn(true);
+        const std::vector<float> first = captureSeconds(*early, 0.5f);
+        CHECK(rmsOf(first) > 0.0);
+        CHECK(differenceOf(first, captureSeconds(*late, 0.5f)) == 0.0);
+    }
+
+    // Every bell sound rings, is about as loud as the first one, is not the
+    // first one under another name, and dies away.
+    std::vector<float> firstBell;
+    for (int sound = 0; sound < kNumBellSounds; ++sound) {
+        auto player = std::make_unique<Engine>();
+        siu::Drift& machine = player->drift();
+        machine.setHaze(0);
+        machine.setBellSound(sound);
+        machine.playRung(4, 0.9f);
+        const std::vector<float> ring = captureSeconds(*player, 0.3f);
+        float peak = 0.0f;
+        bool finite = true;
+        for (float v : ring) {
+            finite = finite && std::isfinite(v);
+            peak = std::max(peak, std::fabs(v));
+        }
+        CHECK(finite);
+        CHECK(peak > 0.05f);
+        CHECK(peak < 0.6f);
+        if (sound == 0) {
+            firstBell = ring;
+        } else {
+            CHECK(rmsOf(ring) > 0.5 * rmsOf(firstBell) && rmsOf(ring) < 2.0 * rmsOf(firstBell));
+            CHECK(differenceOf(ring, firstBell) > 0.2 * rmsOf(firstBell));
+        }
+        // The highest and the lowest note of the ladder, as loud as they get
+        machine.setOctave(kMaxOctave);
+        machine.playRung(kMaxRungs - 1, 1.0f);
+        machine.setKey(0);
+        const Levels high = renderSeconds(*player, 0.5f);
+        machine.setOctave(kMinOctave);
+        machine.playRung(0, 1.0f);
+        const Levels low = renderSeconds(*player, 0.5f);
+        CHECK(high.finite && low.finite);
+        CHECK(high.peak > 0.05f && low.peak > 0.05f);
+        CHECK(high.peak <= 0.92f + 1e-4f && low.peak <= 0.92f + 1e-4f);
+        renderSeconds(*player, 8.0f);
+        CHECK(renderSeconds(*player, 0.2f).peak < 1e-4f);
+    }
+
+    // A note that already rings keeps the sound it was struck with.
+    {
+        auto kept = std::make_unique<Engine>();
+        auto changed = std::make_unique<Engine>();
+        kept->drift().playRung(2, 0.8f);
+        changed->drift().playRung(2, 0.8f);
+        captureSeconds(*kept, 0.05f);
+        captureSeconds(*changed, 0.05f);
+        changed->drift().setBellSound(3);
+        CHECK(differenceOf(captureSeconds(*kept, 0.5f), captureSeconds(*changed, 0.5f)) == 0.0);
+        // The next note is the new sound.
+        kept->drift().playRung(2, 0.8f);
+        changed->drift().playRung(2, 0.8f);
+        CHECK(differenceOf(captureSeconds(*kept, 0.5f), captureSeconds(*changed, 0.5f)) > 0.001);
+    }
+
+    // The sounds are saved with the project.
+    drift.setDroneSound(3);
+    drift.setBellSound(4);
+    auto second = std::make_unique<Engine>();
+    std::string error;
+    CHECK(siu::parseProject(*second, siu::serializeProject(*engine), &error));
+    CHECK_EQ(second->drift().droneSound(), 3);
+    CHECK_EQ(second->drift().bellSound(), 4);
+    // A project from before the sounds keeps the first ones, and so does one
+    // that names a sound this build does not have.
+    auto third = std::make_unique<Engine>();
+    CHECK(siu::parseProject(*third, "switch-it-up project 1\ndrift tone 3\n", &error));
+    CHECK_EQ(third->drift().droneSound(), 0);
+    CHECK_EQ(third->drift().bellSound(), 0);
+    CHECK(siu::parseProject(*third, "switch-it-up project 1\ndrift sound 99\ndrift bell -2\n", &error));
+    CHECK_EQ(third->drift().droneSound(), 0);
+    CHECK_EQ(third->drift().bellSound(), 0);
+    CHECK(siu::parseProject(*third, "switch-it-up project 1\ndrift sound 2\ndrift bell 1\n", &error));
+    CHECK_EQ(third->drift().droneSound(), 2);
+    CHECK_EQ(third->drift().bellSound(), 1);
+}
+
 void testDriftPlaysUnderTheBeat() {
     auto engine = std::make_unique<Engine>();
     const Sample tone = makeTone(4800, 0.5f);
@@ -1204,6 +1429,281 @@ void testFiles() {
     CHECK(!siu::loadProject(*loaded, nested + "/missing.siu"));
 }
 
+// ---------------------------------------------------------------------------
+// The sound library
+// ---------------------------------------------------------------------------
+
+void testLibraryIndex() {
+    using siu::LibrarySound;
+    const std::string text =
+        "switch-it-up sounds 1\n"
+        "# a comment, and a kind of line this version does not know:\n"
+        "pack\tdrums\t12\n"
+        "sound\tsounds/hats/Zap_01.wav\t100\t10\tnobody\tCC0-1.0\n"  // capital letter: skipped
+        "sound\tsounds/loops/long-one.wav\t2835364\t14767\tUwe Zahn (Arovane)\tCC0-1.0\n"
+        "sound\tsounds/kicks/808.wav\t53782\t560\tEKVelika\tCC0-1.0\ta field from the future\n"
+        "sound\tsounds/zebras/stripe.wav\t4000\t40\tsomeone\tCC-BY-4.0\r\n"  // windows line ending
+        "sound\tsounds/kicks/fat_kick-2.wav\t22336\t232\n"                   // no author, no license
+        "sound\tsounds/kicks/808.wav\t1\t1\ttwice\tCC0-1.0\n"                // listed twice: first wins
+        "sound\t../../etc/passwd\t100\t10\tevil\tCC0-1.0\n"
+        "sound\tsounds/kicks/../../x.wav\t100\t10\tevil\tCC0-1.0\n"
+        "sound\tsounds/kicks/deep/er.wav\t100\t10\tevil\tCC0-1.0\n"
+        "sound\tsounds/kicks/big.wav\t999999999\t10\tgreedy\tCC0-1.0\n"  // over the size limit
+        "sound\tsounds/kicks/odd.wav\t-5\t10\tx\tCC0-1.0\n"
+        "sound\tsounds/kicks/odd2.wav\tmany\t10\tx\tCC0-1.0\n"
+        "sound\tsounds/kicks/short.wav\t100\n"
+        "sound\n"
+        "\n";
+    std::vector<LibrarySound> sounds;
+    std::string error;
+    CHECK(siu::parseLibraryIndex(text, sounds, &error));
+    CHECK_EQ(sounds.size(), 4);
+    if (sounds.size() == 4) {
+        CHECK(sounds[0].path == "sounds/loops/long-one.wav");
+        CHECK(sounds[0].category == "loops");
+        CHECK(sounds[0].name == "long one");
+        CHECK(sounds[0].author == "Uwe Zahn (Arovane)");
+        CHECK_EQ(sounds[0].bytes, 2835364);
+        CHECK_EQ(sounds[0].millis, 14767);
+        CHECK(sounds[1].name == "808");
+        CHECK(sounds[1].author == "EKVelika");
+        CHECK(sounds[1].license == "CC0-1.0");
+        CHECK_EQ(sounds[1].bytes, 53782);
+        CHECK(sounds[2].category == "zebras");
+        CHECK(sounds[2].license == "CC-BY-4.0");
+        CHECK(sounds[3].name == "fat kick 2");
+        CHECK(sounds[3].author.empty());
+        CHECK(sounds[3].license.empty());
+    }
+
+    // Folders come in the order of a drum kit, unknown ones after.
+    const std::vector<std::string> categories = siu::libraryCategories(sounds);
+    CHECK_EQ(categories.size(), 3);
+    if (categories.size() == 3) {
+        CHECK(categories[0] == "kicks");
+        CHECK(categories[1] == "loops");
+        CHECK(categories[2] == "zebras");
+    }
+    CHECK(siu::tagForCategory("kicks") == siu::SoundTag::Kick);
+    CHECK(siu::tagForCategory("hats") == siu::SoundTag::Hat);
+    CHECK(siu::tagForCategory("zebras") == siu::SoundTag::User);
+
+    // Anything that is not a list is refused, and leaves nothing behind.
+    CHECK(!siu::parseLibraryIndex("<html>404</html>", sounds, &error));
+    CHECK(sounds.empty());
+    CHECK(!error.empty());
+    CHECK(!siu::parseLibraryIndex("", sounds));
+    CHECK(siu::parseLibraryIndex("switch-it-up sounds 1", sounds));  // an empty library is fine
+    CHECK(sounds.empty());
+
+    // Only plain names below sounds/ may ever become a file name on the card.
+    CHECK(siu::isSafeLibraryPath("sounds/kicks/808.wav"));
+    CHECK(siu::isSafeLibraryPath("sounds/hi_hats/closed-01.wav"));
+    CHECK(!siu::isSafeLibraryPath("sounds/kicks/808.WAV"));
+    CHECK(!siu::isSafeLibraryPath("sounds/kicks/808.flac"));
+    CHECK(!siu::isSafeLibraryPath("sounds/kicks/.wav"));
+    CHECK(!siu::isSafeLibraryPath("sounds//808.wav"));
+    CHECK(!siu::isSafeLibraryPath("sounds/808.wav"));
+    CHECK(!siu::isSafeLibraryPath("sounds/kicks/a/b.wav"));
+    CHECK(!siu::isSafeLibraryPath("sounds/../x/y.wav"));
+    CHECK(!siu::isSafeLibraryPath("sounds/kicks/..wav"));
+    CHECK(!siu::isSafeLibraryPath("/sounds/kicks/808.wav"));
+    CHECK(!siu::isSafeLibraryPath("sdmc:/sounds/kicks/808.wav"));
+    CHECK(!siu::isSafeLibraryPath("sounds/kicks/8 08.wav"));
+    CHECK(!siu::isSafeLibraryPath("sounds/kicks/808.wav\n"));
+    CHECK(!siu::isSafeLibraryPath("sounds\\kicks\\808.wav"));
+    CHECK(!siu::isSafeLibraryPath(""));
+    CHECK(!siu::isSafeLibraryPath("sounds/kicks/" + std::string(200, 'a') + ".wav"));
+
+    CHECK(siu::isSafeCardName("Fat Kick 01.wav"));
+    CHECK(siu::isSafeCardName("snare.WAV"));
+    CHECK(!siu::isSafeCardName("../project.siu"));
+    CHECK(!siu::isSafeCardName("folder/kick.wav"));
+    CHECK(!siu::isSafeCardName("folder\\kick.wav"));
+    CHECK(!siu::isSafeCardName("sdmc:kick.wav"));
+    CHECK(!siu::isSafeCardName(".hidden.wav"));
+    CHECK(!siu::isSafeCardName("kick.txt"));
+    CHECK(!siu::isSafeCardName(".wav"));
+    CHECK(!siu::isSafeCardName(""));
+}
+
+void testPadSources() {
+    using siu::PadSourceKind;
+    siu::PadSources sources;
+    sources[0].kind = PadSourceKind::Library;
+    sources[0].path = "sounds/kicks/808.wav";
+    sources[17].kind = PadSourceKind::Kit;
+    sources[17].kit = 1;
+    sources[17].sound = 12;
+    sources[40].kind = PadSourceKind::Card;
+    sources[40].path = "My Fat Kick 01.wav";
+
+    const std::string text = siu::serializePadSources(sources);
+    siu::PadSources loaded;
+    loaded[3].kind = PadSourceKind::Kit;  // must not survive loading
+    CHECK(siu::parsePadSources(text, loaded));
+    for (int pad = 0; pad < siu::kNumPads; ++pad)
+        CHECK(loaded[static_cast<size_t>(pad)] == sources[static_cast<size_t>(pad)]);
+    CHECK(loaded[40].path == "My Fat Kick 01.wav");
+
+    // Lines that make no sense are skipped, the rest still counts.
+    const std::string odd =
+        "switch-it-up pad sounds 1\r\n"
+        "pad 2 library sounds/snares/dub.wav\r\n"
+        "pad 3 library ../../secret.wav\n"
+        "pad 4 card ../project.siu\n"
+        "pad 5 kit 7 0\n"
+        "pad 6 kit 0 99\n"
+        "pad 0 kit 0 0\n"
+        "pad 65 kit 0 0\n"
+        "pad x kit 0 0\n"
+        "pad 7 teleport 1\n"
+        "pad 8 kit 1 3 and more\n"
+        "pad\n"
+        "volume 11\n";
+    CHECK(siu::parsePadSources(odd, loaded));
+    CHECK(loaded[1].kind == PadSourceKind::Library);
+    CHECK(loaded[1].path == "sounds/snares/dub.wav");
+    CHECK(loaded[7].kind == PadSourceKind::Kit);
+    CHECK_EQ(loaded[7].kit, 1);
+    CHECK_EQ(loaded[7].sound, 3);
+    int chosen = 0;
+    for (const siu::PadSource& source : loaded) chosen += source.kind != PadSourceKind::Default ? 1 : 0;
+    CHECK_EQ(chosen, 2);
+
+    CHECK(!siu::parsePadSources("switch-it-up project 1\n", loaded));
+    CHECK(!siu::parsePadSources("", loaded));
+    CHECK(loaded[1].kind == PadSourceKind::Default);  // a file that is refused leaves no choices behind
+}
+
+// Waits until the library worker has answered, at most ten seconds.
+std::vector<siu::SoundLibrary::Result> waitForResults(siu::SoundLibrary& library, size_t count) {
+    std::vector<siu::SoundLibrary::Result> results;
+    for (int i = 0; i < 2000 && results.size() < count; ++i) {
+        for (siu::SoundLibrary::Result& result : library.poll()) results.push_back(std::move(result));
+        if (results.size() < count) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return results;
+}
+
+void testSoundLibraryOffline() {
+    using siu::PadSource;
+    using siu::PadSourceKind;
+    const std::string root = tempDirectory() + "/library-test/";
+    CHECK(siu::makeDirectories(root + "library/sounds/kicks"));
+    CHECK(siu::makeDirectories(root + "samples"));
+
+    std::vector<float> audio(480, 0.25f);
+    CHECK(siu::saveWav16(root + "library/sounds/kicks/deep-one.wav", audio.data(), 480, 1, 48000));
+    CHECK(siu::saveWav16(root + "library/sounds/kicks/changed.wav", audio.data(), 240, 1, 48000));
+    CHECK(siu::saveWav16(root + "samples/My Snare_01.wav", audio.data(), 240, 2, 44100));
+    const std::string notAudio(100, 'x');
+    CHECK(siu::writeTextFile(root + "library/sounds/kicks/broken.wav", notAudio));
+    // The list from the last time the console was online. 44 bytes of header and two per frame.
+    CHECK(siu::writeTextFile(root + "library/index.txt",
+                             "switch-it-up sounds 1\n"
+                             "sound\tsounds/kicks/deep-one.wav\t1004\t10\tme\tCC0-1.0\n"
+                             "sound\tsounds/kicks/changed.wav\t9999\t10\tme\tCC0-1.0\n"
+                             "sound\tsounds/kicks/broken.wav\t100\t10\tme\tCC0-1.0\n"
+                             "sound\tsounds/hats/far-away.wav\t5000\t50\tyou\tCC-BY-4.0\n"));
+
+    siu::SoundLibrary library;
+    CHECK(library.indexState() == siu::IndexState::None);
+    library.start(root, false);
+    CHECK(!library.networkEnabled());
+    CHECK(library.indexState() == siu::IndexState::Cached);
+    CHECK_EQ(library.sounds().size(), 4);
+    library.refreshIndex();  // no network: the old list stays
+    CHECK(library.indexState() == siu::IndexState::Cached);
+    CHECK(library.find("sounds/hats/far-away.wav") != nullptr);
+    CHECK(library.find("sounds/hats/nope.wav") == nullptr);
+    CHECK(library.downloaded("sounds/kicks/deep-one.wav", 1004));
+    CHECK(!library.downloaded("sounds/kicks/changed.wav", 9999));  // the list promises another size
+    CHECK(!library.downloaded("sounds/hats/far-away.wav", 5000));
+
+    const auto librarySound = [](const char* path) {
+        PadSource source;
+        source.kind = PadSourceKind::Library;
+        source.path = path;
+        return source;
+    };
+    PadSource card;
+    card.kind = PadSourceKind::Card;
+    card.path = "My Snare_01.wav";
+    PadSource escape = card;
+    escape.path = "../library/index.txt";
+
+    const int onCard = library.request(3, librarySound("sounds/kicks/deep-one.wav"), true);
+    const int older = library.request(4, librarySound("sounds/kicks/changed.wav"), true);
+    const int missing = library.request(5, librarySound("sounds/hats/far-away.wav"), true);
+    const int broken = library.request(6, librarySound("sounds/kicks/broken.wav"), false);
+    const int unsafe = library.request(7, librarySound("sounds/../../outside.wav"), false);
+    const int fromCard = library.request(8, card, false);
+    const int escaping = library.request(9, escape, false);
+    const int nothing = library.request(10, PadSource{}, false);
+
+    const std::vector<siu::SoundLibrary::Result> results = waitForResults(library, 8);
+    CHECK_EQ(results.size(), 8);
+    CHECK(!library.busy());
+    const auto find = [&results](int ticket) -> const siu::SoundLibrary::Result* {
+        for (const siu::SoundLibrary::Result& result : results) {
+            if (result.ticket == ticket) return &result;
+        }
+        return nullptr;
+    };
+    const siu::SoundLibrary::Result* result = find(onCard);
+    CHECK(result && result->sample && result->pad == 3);
+    if (result && result->sample) {
+        CHECK(result->sample->name == "deep one");
+        CHECK_EQ(result->sample->frames(), 480);
+        CHECK(result->source == librarySound("sounds/kicks/deep-one.wav"));
+    }
+    // Offline, an older copy on the card is better than nothing.
+    result = find(older);
+    CHECK(result && result->sample);
+    if (result && result->sample) CHECK_EQ(result->sample->frames(), 240);
+    result = find(missing);
+    CHECK(result && !result->sample && result->error == "not downloaded yet");
+    result = find(broken);
+    CHECK(result && !result->sample && !result->error.empty());
+    result = find(unsafe);
+    CHECK(result && !result->sample && result->error == "bad file name");
+    result = find(fromCard);
+    CHECK(result && result->sample);
+    if (result && result->sample) {
+        CHECK(result->sample->name == "my snare 01");
+        CHECK_EQ(result->sample->channels, 2);
+        CHECK_EQ(result->sample->rate, 44100);
+    }
+    result = find(escaping);
+    CHECK(result && !result->sample && result->error == "bad file name");
+    result = find(nothing);
+    CHECK(result && !result->sample);
+
+    // A list handed over directly, as the tour does.
+    library.useIndex("switch-it-up sounds 1\nsound\tsounds/toms/lo.wav\t500\t5\tx\tCC0-1.0\n", siu::IndexState::Fresh);
+    CHECK(library.indexState() == siu::IndexState::Fresh);
+    CHECK_EQ(library.sounds().size(), 1);
+
+    // A library that was never started answers instead of hanging.
+    siu::SoundLibrary idle;
+    idle.refreshIndex();
+    const int ticket = idle.request(0, librarySound("sounds/kicks/deep-one.wav"), false);
+    const std::vector<siu::SoundLibrary::Result> answers = waitForResults(idle, 1);
+    CHECK_EQ(answers.size(), 1);
+    if (answers.size() == 1) CHECK(answers[0].ticket == ticket && !answers[0].sample && !answers[0].error.empty());
+
+    // sound-source.txt picks another library. Anything that is not a web address is ignored.
+    CHECK(siu::writeTextFile(root + "sound-source.txt", "  https://example.org/my-sounds/raw/main  \n"));
+    siu::SoundLibrary fork;
+    fork.start(root, false);
+    CHECK(fork.source() == "https://example.org/my-sounds/raw/main/");
+    CHECK(siu::writeTextFile(root + "sound-source.txt", "file:///etc/passwd\n"));
+    siu::SoundLibrary odd;
+    odd.start(root, false);
+    CHECK(odd.source() == siu::kDefaultSoundSource);
+}
+
 void testInputButtons() {
     siu::Input input;
     siu::RawInput raw;
@@ -1369,6 +1869,7 @@ const TestCase kTests[] = {
     {"drift settings", testDriftSettings},
     {"drift drone", testDriftDrone},
     {"drift fireflies and notes", testDriftFirefliesAndNotes},
+    {"drift sounds", testDriftSounds},
     {"drift plays under the beat", testDriftPlaysUnderTheBeat},
     {"drift in a project", testDriftInProject},
     {"mix gain", testMixGain},
@@ -1376,6 +1877,9 @@ const TestCase kTests[] = {
     {"fader glides", testFaderGlides},
     {"mix in a project", testMixInProject},
     {"files", testFiles},
+    {"sound library list", testLibraryIndex},
+    {"pad sounds file", testPadSources},
+    {"sound library without a network", testSoundLibraryOffline},
     {"log", testLog},
     {"input buttons and sticks", testInputButtons},
     {"input touches", testInputTouches},

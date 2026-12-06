@@ -18,7 +18,7 @@ ones below it.
 | Folder | What lives there | May use |
 | --- | --- | --- |
 | `src/core` | Audio engine, sequencer, built-in kits, WAV and project files | The C++ standard library only |
-| `src/app` | The app: input handling, screens, drawing | `core`, SDL2, SDL2_ttf |
+| `src/app` | The app: input handling, screens, drawing, downloads from the sound library | `core`, SDL2, SDL2_ttf, libcurl (`http.cpp` only) |
 | `src/platform` | Buttons, touch, data folder and memory mode, once for the Switch and once for the desktop | `app/input.h`, SDL2, libnx (Switch file only) |
 
 Keeping `core` free of SDL and libnx is what lets the unit tests and the
@@ -32,6 +32,7 @@ ends.
 | UI (main) | Input, update, draw, 60 times a second | Engine commands and atomics |
 | Audio (owned by SDL) | `AudioOutput::callback`, which calls `Engine::render` | Atomics it publishes |
 | Loader (short-lived) | Reads your WAV files when the app starts | A locked list the UI thread empties in `SoundBank::poll` |
+| Library worker | Downloads the list of the sound library and single sounds, and reads sounds from the card | A locked queue of jobs and a locked list of results the UI thread empties in `SoundLibrary::poll` |
 
 ## The rules of the audio thread
 
@@ -118,17 +119,28 @@ published as atomics.
 
 - **Drone.** Four voices hold the root, the fifth, the octave and the third
   (or whatever the scale has there) of the chosen key and scale. Each voice
-  is two slightly detuned band-limited saws, and the root adds a sine below,
+  is two slightly detuned oscillators, and the root adds a sine below,
   through a state variable low-pass. Every voice has its own slow LFO, which
   moves its brightness, volume and detune, so the chord never repeats
   exactly. A change of key glides over about a second.
+- **Drone sounds.** The oscillators are what the drone sound setting swaps:
+  band-limited saws (warm), squares made of two saws (hollow), stacked sines
+  (organ), a sine bent by another an octave up (shimmer) or plain sines
+  (pure). A filter cannot brighten a sine, so in organ and pure the tone
+  setting also adds high partials. Each sound has a gain that makes it about
+  as loud as the others. When the setting changes, the drone dips to silence
+  over 30 ms, swaps and comes back, which is shorter than a click is loud.
 - **Fireflies.** Up to six points that wander over the pond with a random
   push and soft walls. Each one glows on its own slow cycle and then rings
   the rung of the ladder it floats over. The simulation runs on the audio
   thread, once per chunk of 128 frames, so it costs nothing on the UI thread
   and is the same on every run.
-- **Bells.** Ten voices of two-operator FM with a sine table, used by the
-  fireflies and by notes played by hand.
+- **Bells.** Ten voices, used by the fireflies and by notes played by hand.
+  Three of the five bell sounds are two-operator FM with a sine table (bell,
+  glass, mallet: they differ in the ratio of the two waves and in how fast
+  the bend fades), one is a saw behind a low-pass that closes (pluck) and one
+  a sine that falls onto its note (drop). A voice keeps the sound it started
+  with, so a change of the setting never cuts a ringing note.
 - **Haze.** A reverb made of three all-pass filters and four delay lines that
   feed each other through a Hadamard matrix, damped so the tail darkens. The
   delay lines are allocated once, when the engine is created.
@@ -156,7 +168,66 @@ several times slower, and the time has not been measured on hardware yet.
 `siu-render --kits <dir>` writes every sound to a WAV file so you can listen
 to a change without starting the app, `siu-render --demo <file.wav>`
 renders the demo beat and `siu-render --drift <file.wav>` renders the ambient
-machine with a key change and the demo beat on top.
+machine with a key change and the demo beat on top. Add a length and the
+names of a drone sound and a bell sound to hear those:
+`siu-render --drift organ.wav 40 organ glass`.
+
+## The sound library
+
+The sound browser can put three kinds of sound on a pad: a sound of a
+built-in kit, a WAV file from the samples folder, or a sound from the
+[sound library](https://github.com/baktakt/switch-it-up-sounds), a
+repository of free samples that the app reads over HTTPS. `PadSource` in
+`core/library.h` names one of those, and `SoundBank::applySource` puts it on
+a pad.
+
+- **The list.** The library has one text file, `index.txt`, with a line per
+  sound: path, size, length, author and licence, separated by tabs.
+  `parseLibraryIndex` reads it and drops every line it does not like. A path
+  has to look exactly like `sounds/<folder>/<name>.wav` in lowercase letters,
+  digits, `-` and `_` (`isSafeLibraryPath`), because the path becomes a file
+  name on the SD card. The folder is the kind of sound the browser shows.
+- **The worker.** `SoundLibrary` (`app/sound_library.h`) owns one thread. The
+  UI thread queues jobs (get the list, get a sound for a pad) and collects
+  the results once per frame in `App::pollLibrary`. The worker never touches
+  the engine or the screen.
+- **The card is the cache.** A downloaded sound is saved under `library/` in
+  the data folder, in the layout of the repository, and the list as
+  `library/index.txt`. A sound that is on the card at the size the list
+  promises is read from there. Without a network the browser shows the list
+  from last time, and everything that was used once still plays.
+- **Nothing from the network is trusted.** A download has a size limit (8 MB
+  for a sound, 1 MB for the list), must be the size the list promised, and
+  has to get through the WAV parser before it is written to the card. Files
+  are written like projects: to a temporary file first.
+- **HTTP** is in `app/http.cpp`, the only file that includes libcurl: HTTPS
+  with certificate checks on, redirects only to HTTPS, timeouts, and a flag
+  the worker uses to cut a download short when the app closes. A build
+  without libcurl (`-DSIU_NETWORK=OFF`, or a desktop without the library)
+  gets a stub, and the browser then shows what is on the card.
+- **Memory.** A sample the engine may still be playing is never freed, so
+  every sound that was tried stays in memory until the app closes. There is a
+  budget for them (96 MB, 16 MB in applet mode). When it is used up the
+  browser says so, and the sounds that are loaded keep working.
+- **Remembering.** `pad-sounds.txt` in the data folder has a line for every
+  pad that got another sound (`serializePadSources`). It is a file of its
+  own, not part of the project, because it describes the kit and not the
+  beat. At the start kit sounds go back on their pads at once, library
+  sounds when the worker has read (or downloaded) them, and card sounds
+  when the loader is done.
+
+The address of the library is `kDefaultSoundSource`. A file called
+`sound-source.txt` in the data folder with another address in it wins, which
+is how a fork of the library is tried out. `siu-sounds <data-dir> [sound ...]`
+(desktop, needs libcurl) downloads the list and the sounds you name the way
+the app does. CI runs it against a small library served from the same
+machine, since the unit tests run without a network.
+
+The worker is joined when the app closes. An `.nro` runs inside the process
+of the Homebrew Menu, so a thread left behind would keep running in memory
+that is no longer ours. The price is that leaving the app can take a moment
+when a download hangs in a part that cannot be interrupted, such as the name
+lookup. The connect timeout is 10 seconds.
 
 ## Drawing
 
@@ -226,11 +297,15 @@ crash the app. The same goes for numbers: the engine ignores a tempo or a
 level that is not a finite number, because a NaN in the clock would stall
 it.
 
+**Pad sounds** chosen in the browser are in `pad-sounds.txt`, one line per
+pad, written the same careful way as a project. A file that cannot be read
+is kept as `pad-sounds.txt.broken` and the pads keep their own sounds.
+
 ## Tests and the tour
 
-- `siu-tests` covers the engine, the file formats and the input handling. It
-  has no dependencies and runs in a fraction of a second:
-  `ctest --preset desktop`.
+- `siu-tests` covers the engine, the file formats, the input handling and
+  the sound library without a network. It has no dependencies and runs in
+  about a second: `ctest --preset desktop`.
 - `switch-it-up --tour <dir>` drives the real app with scripted input and
   saves a picture of every screen. With `SDL_VIDEODRIVER=dummy` and
   `SDL_AUDIODRIVER=dummy` it needs neither a display nor a sound card. CI
@@ -245,6 +320,11 @@ it.
   renderer, at 48 kHz, 16 bit stereo, 512 frames per buffer.
 - `appletGetAppletType` tells the app whether it has the full memory of the
   console. In applet mode it loads fewer of your samples.
+- The network is libcurl from devkitPro (`switch-curl`), which uses the
+  console's own TLS and its list of trusted certificates. `socketInitializeDefault`
+  runs once at the start. The app only ever talks to the address of the
+  sound library, and only when the sound browser is opened or a sound you
+  chose earlier is missing on the card.
 - While a beat plays, `appletSetMediaPlaybackState` keeps the screen from
   dimming.
 - Nobody sees `stderr` on a console, so `logLine` (`core/log.h`) also writes

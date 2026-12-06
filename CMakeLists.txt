@@ -20,6 +20,7 @@ option(SIU_BUILD_APP "Build the app (needs SDL2 and SDL2_ttf)" ON)
 option(SIU_BUILD_TOOLS "Build the offline render tool" ${SIU_HOST_DEFAULT})
 option(SIU_BUILD_TESTS "Build the unit tests" ${SIU_HOST_DEFAULT})
 option(SIU_NXLINK "Switch only: send stdout to a PC running nxlink" OFF)
+option(SIU_NETWORK "Download sounds from the sound library (needs libcurl)" ON)
 
 add_library(siu_options INTERFACE)
 if(MSVC)
@@ -36,6 +37,7 @@ add_library(siu_core STATIC
     src/core/engine.cpp
     src/core/files.cpp
     src/core/kits.cpp
+    src/core/library.cpp
     src/core/log.cpp
     src/core/project.cpp
     src/core/settings.cpp
@@ -57,12 +59,28 @@ endif()
 if(SIU_BUILD_TOOLS)
     add_executable(siu-render tools/render.cpp)
     target_link_libraries(siu-render PRIVATE siu_core siu_options)
+
+    # Talks to a sound library the way the app does. Only with libcurl.
+    if(SIU_NETWORK)
+        find_package(PkgConfig)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(SIU_TOOL_CURL IMPORTED_TARGET libcurl)
+        endif()
+        if(SIU_TOOL_CURL_FOUND)
+            find_package(Threads REQUIRED)
+            add_executable(siu-sounds tools/sounds.cpp src/app/http.cpp src/app/sound_library.cpp)
+            target_compile_definitions(siu-sounds PRIVATE SIU_HAVE_CURL SIU_VERSION="${PROJECT_VERSION}")
+            target_link_libraries(siu-sounds PRIVATE siu_core siu_options PkgConfig::SIU_TOOL_CURL Threads::Threads)
+        endif()
+    endif()
 endif()
 
 if(SIU_BUILD_TESTS)
     enable_testing()
-    # The input handling has no SDL in it, so it is tested here as well.
-    add_executable(siu-tests tests/tests.cpp src/app/input.cpp)
-    target_link_libraries(siu-tests PRIVATE siu_core siu_options)
+    # The input handling and the sound library have no SDL in them, so they are
+    # tested here as well. The library is built without a network for the tests.
+    find_package(Threads REQUIRED)
+    add_executable(siu-tests tests/tests.cpp src/app/http.cpp src/app/input.cpp src/app/sound_library.cpp)
+    target_link_libraries(siu-tests PRIVATE siu_core siu_options Threads::Threads)
     add_test(NAME unit COMMAND siu-tests)
 endif()

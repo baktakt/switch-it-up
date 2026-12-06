@@ -32,6 +32,8 @@ constexpr int kBellVoices = 10;
 constexpr int kMinOctave = -1;
 constexpr int kMaxOctave = 1;
 constexpr int kMaxLevel = 10;  // the 0..10 settings: level, tone, motion, wander, sparkle, haze
+constexpr int kNumDroneSounds = 5;
+constexpr int kNumBellSounds = 5;
 
 struct Scale {
     const char* name;
@@ -41,6 +43,11 @@ struct Scale {
 
 const Scale& scale(int index);
 const char* keyName(int key);  // "c", "c#" ... "b"
+
+// What the drone and the bells can sound like. Sound 0 of each is the one
+// the machine was born with.
+const char* droneSoundName(int index);  // "warm", "hollow", "organ", "shimmer", "pure"
+const char* bellSoundName(int index);   // "bell", "glass", "mallet", "pluck", "drop"
 
 // Number of notes on the ladder for a scale: two octaves plus the top root.
 int rungCount(int scaleIndex);
@@ -78,6 +85,13 @@ public:
     int sparkle() const;
     void setHaze(int haze);  // reverb amount and size
     int haze() const;
+    // What the drone is made of. Goes round in a circle, like key and scale.
+    // A change while the drone plays dips its volume for a moment instead of clicking.
+    void setDroneSound(int index);
+    int droneSound() const;
+    // What a firefly or a finger rings. Notes that already ring keep their sound.
+    void setBellSound(int index);
+    int bellSound() const;
 
     // Plays a bell on a rung of the ladder, velocity 0..1. Works with the
     // drone off too.
@@ -108,12 +122,18 @@ private:
         bool started = false;
     };
 
+    // One ringing note. The first three bell sounds are two sine waves, one
+    // bending the other (FM); `index` is how hard. The pluck is a saw wave
+    // behind a filter that closes, the drop a sine that falls onto its note:
+    // for those, `index` is how open the filter is or how far above the note.
     struct BellVoice {
         float carrier = 0.0f, modulator = 0.0f;  // phases, 0..1
         float carrierStep = 0.0f, modulatorStep = 0.0f;
         float amp = 0.0f, ampDecay = 1.0f;
         float index = 0.0f, indexDecay = 1.0f;
+        float filter = 0.0f;  // pluck: the state of its low-pass
         float attack = 0.0f;
+        int sound = 0;
         float gainLeft = 0.0f, gainRight = 0.0f;
         uint64_t startedAt = 0;
         bool active = false;
@@ -135,7 +155,7 @@ private:
     float random();  // 0..1
     void startBell(int rung, float velocity, float pan);
     void updateFireflies(float seconds);
-    void renderDrone(float* left, float* right, int frames, float gain);
+    void renderDrone(float* left, float* right, int frames, float gainStart, float gainEnd);
     void renderBells(float* left, float* right, int frames);
     void renderHaze(float* left, float* right, int frames);
     void publish();
@@ -152,6 +172,8 @@ private:
     std::atomic<int> wander_{4};
     std::atomic<int> sparkle_{6};
     std::atomic<int> haze_{6};
+    std::atomic<int> droneSound_{0};
+    std::atomic<int> bellSound_{0};
     SpscQueue<Note, 64> notes_;
 
     std::array<std::atomic<float>, drift::kMaxFireflies * 4> fireflyView_;  // x, y, glow, presence
@@ -163,8 +185,10 @@ private:
     std::array<DroneVoice, drift::kDroneVoices> drone_;
     std::array<BellVoice, drift::kBellVoices> bells_;
     std::array<Firefly, drift::kMaxFireflies> flies_;
-    float fade_ = 0.0f;     // drone and firefly volume, follows on_ slowly
-    float hazeMix_ = 0.0f;  // follows the haze setting smoothly
+    float fade_ = 0.0f;            // drone and firefly volume, follows on_ slowly
+    int droneSoundNow_ = 0;        // the drone sound being rendered, follows droneSound_
+    float droneSoundFade_ = 1.0f;  // dips to 0 while the drone changes its sound
+    float hazeMix_ = 0.0f;         // follows the haze setting smoothly
     uint32_t seed_ = 0x9E3779B9u;
     uint64_t clock_ = 0;
     int quietFrames_ = 0;  // frames of silence going into the haze, to know when its tail is gone

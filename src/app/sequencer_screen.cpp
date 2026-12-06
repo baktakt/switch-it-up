@@ -177,6 +177,18 @@ void SequencerScreen::update(App& app, double) {
         }
     }
 
+    // A finger that rests on the name of a track opens the sound browser for it.
+    for (Touch& touch : input.touches()) {
+        if (touch.zone != Zone::TrackLabel || touch.ended) continue;
+        if (std::fabs(touch.x - touch.startX) > kDragThreshold || std::fabs(touch.y - touch.startY) > kDragThreshold) {
+            touch.dragged = true;
+        }
+        if (touch.dragged || ui.erasing || touch.age < kHoldToBrowse) continue;
+        touch.zone = Zone::Blocked;
+        app.openSoundBrowser(touch.index);
+        return;
+    }
+
     // ---- Buttons ----
     const int pad = ui.selectedPad;
     const Step current = engine.step(pattern, pad, ui.cursorStep);

@@ -10,7 +10,7 @@ using namespace theme;
 constexpr Rect kPanel = {120.0f, 44.0f, 1040.0f, 632.0f};
 constexpr Rect kExit = {160.0f, 598.0f, 200.0f, 60.0f};
 constexpr Rect kClose = {920.0f, 598.0f, 200.0f, 60.0f};
-constexpr float kLinePitch = 37.0f;
+constexpr float kLinePitch = 34.0f;
 
 struct Line {
     const char* keys;
@@ -32,10 +32,16 @@ const Line kEverywhere[] = {
     {"zr + right stick click", "pick your mascot"},
 };
 
+// Drift has no pads on the screen, so this one is left out there.
+const Line kWithPads[] = {
+    {"right stick click", "another sound for the pad"},
+};
+
 const Line kPads[] = {
     {"d-pad", "pads 1 to 4"},
     {"b  y  x  a", "pads 5 to 8"},
     {"zl", "hold for pads 9 to 16"},
+    {"hold a pad", "pick another sound for it"},
 };
 
 const Line kSequencer[] = {
@@ -46,7 +52,7 @@ const Line kSequencer[] = {
 const Line kDrift[] = {
     {"a", "drone on or off"},
     {"d-pad", "pick a control"},
-    {"x  y", "more or less"},
+    {"x  y", "more, less, another sound"},
     {"b", "ring the root note"},
     {"zl + d-pad", "notes 1 to 4 of the scale"},
     {"zl + b  y  x  a", "notes 5 to 8"},
@@ -63,7 +69,7 @@ const Line kMixer[] = {
 template <size_t Count>
 float drawLines(Canvas& canvas, const Line (&lines)[Count], float x, float y, float keyWidth) {
     for (const Line& line : lines) {
-        canvas.roundRect({x, y - 16.0f, keyWidth, 32.0f}, 10.0f, kPutty);
+        canvas.roundRect({x, y - 15.0f, keyWidth, 30.0f}, 10.0f, kPutty);
         canvas.text(Font::Label, kTextSmall, line.keys, x + keyWidth * 0.5f, y, kInk, AlignX::Center);
         canvas.text(Font::Label, kTextSmall, line.what, x + keyWidth + 14.0f, y, kInk);
         y += kLinePitch;
@@ -108,7 +114,8 @@ void HelpOverlay::draw(App& app) {
     const float captionY = kPanel.y + 86.0f;
     const float firstLineY = kPanel.y + 124.0f;
     canvas.text(Font::Label, kTextSmall, "everywhere", left, captionY, app.accent());
-    drawLines(canvas, kEverywhere, left, firstLineY, 204.0f);
+    const float afterEverywhere = drawLines(canvas, kEverywhere, left, firstLineY, 204.0f);
+    if (app.ui.module != Module::Drift) drawLines(canvas, kWithPads, left, afterEverywhere, 204.0f);
 
     if (app.ui.module == Module::Mixer) {
         canvas.text(Font::Label, kTextSmall, "in the mixer", right, captionY, kMint);

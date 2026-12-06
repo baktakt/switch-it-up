@@ -28,9 +28,10 @@ const ButtonMap kButtons[] = {
 }  // namespace
 
 void init() {
+    // Sockets, for the sound library. Without a network the calls simply fail later.
+    socketInitializeDefault();
 #ifdef SIU_NXLINK
     // Development aid: printf output goes to a PC running `nxlink -s`.
-    socketInitializeDefault();
     nxlinkStdio();
 #endif
     // One player, on the attached Joy-Cons or on any standard controller.
@@ -41,9 +42,7 @@ void init() {
 
 void shutdown() {
     appletSetMediaPlaybackState(false);
-#ifdef SIU_NXLINK
     socketExit();
-#endif
 }
 
 void handleEvent(const SDL_Event&) {}

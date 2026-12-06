@@ -12,6 +12,7 @@
 #include "app/canvas.h"
 #include "app/input.h"
 #include "app/sound_bank.h"
+#include "app/sound_library.h"
 #include "app/theme.h"
 #include "core/engine.h"
 #include "core/settings.h"
@@ -47,6 +48,16 @@ enum : int {
     TabMixer,
     MixerFader,  // index: the strip, see MixerScreen
     MixerName,   // the name at the top of a pad strip: plays the pad
+};
+}  // namespace Zone
+
+// The sound browser lies over the screens and has zones of its own.
+namespace Zone {
+enum : int {
+    BrowserList = 100,
+    BrowserCategory,
+    BrowserKeep,
+    BrowserCancel,
 };
 }  // namespace Zone
 
@@ -98,6 +109,7 @@ struct UiState {
     float toastTime = 0.0f;
 };
 
+class SoundBrowser;  // app/sound_browser.h
 class TopBar;
 class PadsScreen;
 class SequencerScreen;
@@ -138,9 +150,16 @@ public:
     void toast(const std::string& message, float seconds = 2.2f);
     void quit() { running_ = false; }
 
+    // Opens the panel that puts another sound on a pad.
+    void openSoundBrowser(int pad);
+    bool soundBrowserOpen() const;
+    // Writes which sound the player chose for each pad to pad-sounds.txt.
+    bool savePadSounds();
+
     // ---- Shared state ---------------------------------------------------------
     Engine& engine() { return engine_; }
     SoundBank& sounds() { return sounds_; }
+    SoundLibrary& library() { return library_; }
     Canvas& canvas() { return canvas_; }
     Input& input() { return input_; }
     UiState ui;
@@ -162,6 +181,9 @@ private:
     void drawToast();
     void runTour();
     uint32_t projectFingerprint() const;
+    void restorePadSounds();
+    void restoreCardSounds();
+    void pollLibrary();
 
     AppOptions options_;
     SDL_Window* window_ = nullptr;
@@ -179,6 +201,13 @@ private:
     MixerScreen* mixerScreen_ = nullptr;
     HelpOverlay* helpOverlay_ = nullptr;
     PetPicker* petPicker_ = nullptr;
+
+    // Sounds from the library and the card, and the panel that picks them.
+    SoundLibrary library_;
+    std::unique_ptr<SoundBrowser> soundBrowser_;
+    std::string padSoundsPath_;
+    std::vector<int> restoreTickets_;  // saved pad sounds that are still loading after the start
+    int restoreFailures_ = 0;
 
     bool running_ = false;
     bool ready_ = false;  // init() finished: there is a project worth saving on the way out

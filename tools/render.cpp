@@ -2,8 +2,10 @@
 //
 //   siu-render --kits <directory>         write every built-in sound as its own file
 //   siu-render --demo <file.wav> [bars]   render the demo beat (default 4 bars per pattern)
-//   siu-render --drift <file.wav> [secs]  render the ambient machine: a drone, fireflies, a key
-//                                         change and then the demo beat on top (default 40 s)
+//   siu-render --drift <file.wav> [secs] [drone sound] [bell sound]
+//                                         render the ambient machine: a drone, fireflies, a key
+//                                         change and then the demo beat on top (default 40 s).
+//                                         The sounds go by name: organ, glass ...
 //
 // Handy for sound design and for checking the engine on a machine without speakers.
 #include <chrono>
@@ -82,7 +84,17 @@ int renderDemo(const std::string& path, int barsPerPattern) {
     return 0;
 }
 
-int renderDrift(const std::string& path, int seconds) {
+// The number of a drone or bell sound, from its name or from the number itself. -1 when there is none like it.
+int soundNumber(const char* text, int count, const char* (*nameOf)(int)) {
+    for (int index = 0; index < count; ++index) {
+        if (std::strcmp(text, nameOf(index)) == 0) return index;
+    }
+    char* end = nullptr;
+    const long number = std::strtol(text, &end, 10);
+    return end != text && *end == '\0' && number >= 0 && number < count ? static_cast<int>(number) : -1;
+}
+
+int renderDrift(const std::string& path, int seconds, int droneSound, int bellSound) {
     const siu::Kit blob = siu::buildBlobKit();
     const siu::Kit bolt = siu::buildBoltKit();
     siu::Engine engine;
@@ -94,6 +106,8 @@ int renderDrift(const std::string& path, int seconds) {
     drift.setKey(9);    // a
     drift.setScale(1);  // minor
     drift.setFireflies(4);
+    drift.setDroneSound(droneSound);
+    drift.setBellSound(bellSound);
     drift.setOn(true);
 
     const int block = 512;
@@ -129,7 +143,8 @@ int renderDrift(const std::string& path, int seconds) {
         return 1;
     }
     const double length = static_cast<double>(audio.size()) / 2.0 / siu::kSampleRate;
-    std::printf("%s  %.1fs, rendered in %.0f ms (%.1f%% of real time on this machine)\n", path.c_str(), length,
+    std::printf("%s  %s drone, %s bells, %.1fs, rendered in %.0f ms (%.1f%% of real time on this machine)\n",
+                path.c_str(), siu::drift::droneSoundName(droneSound), siu::drift::bellSoundName(bellSound), length,
                 renderSeconds * 1000.0, 100.0 * renderSeconds / length);
     return 0;
 }
@@ -142,10 +157,26 @@ int main(int argc, char** argv) {
         return renderDemo(argv[2], argc >= 4 ? std::atoi(argv[3]) : 4);
     }
     if (argc >= 3 && std::strcmp(argv[1], "--drift") == 0) {
-        return renderDrift(argv[2], argc >= 4 ? std::atoi(argv[3]) : 40);
+        const int seconds = argc >= 4 ? std::atoi(argv[3]) : 40;
+        const int droneSound =
+            argc >= 5 ? soundNumber(argv[4], siu::drift::kNumDroneSounds, siu::drift::droneSoundName) : 0;
+        const int bellSound =
+            argc >= 6 ? soundNumber(argv[5], siu::drift::kNumBellSounds, siu::drift::bellSoundName) : 0;
+        if (seconds >= 1 && seconds <= 3600 && droneSound >= 0 && bellSound >= 0) {
+            return renderDrift(argv[2], seconds, droneSound, bellSound);
+        }
     }
     std::fprintf(stderr,
                  "usage:\n  siu-render --kits <directory>\n  siu-render --demo <file.wav> [bars]\n"
-                 "  siu-render --drift <file.wav> [seconds]\n");
+                 "  siu-render --drift <file.wav> [seconds] [drone sound] [bell sound]\n"
+                 "drone sounds:");
+    for (int index = 0; index < siu::drift::kNumDroneSounds; ++index) {
+        std::fprintf(stderr, " %s", siu::drift::droneSoundName(index));
+    }
+    std::fprintf(stderr, "\nbell sounds: ");
+    for (int index = 0; index < siu::drift::kNumBellSounds; ++index) {
+        std::fprintf(stderr, " %s", siu::drift::bellSoundName(index));
+    }
+    std::fprintf(stderr, "\n");
     return 2;
 }

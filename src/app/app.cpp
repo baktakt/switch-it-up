@@ -9,6 +9,7 @@
 #include "core/files.h"
 #include "core/log.h"
 #include "core/project.h"
+#include "core/wav.h"
 #include "platform/platform.h"
 
 #ifndef SIU_VERSION
@@ -24,6 +25,57 @@ constexpr double kExitHoldSeconds = 0.8;
 constexpr double kTakeGraceSeconds = 0.3;  // how long after a take its last hit may still reach the pattern
 constexpr size_t kSampleMemoryFull = 128u * 1024 * 1024;
 constexpr size_t kSampleMemoryLimited = 24u * 1024 * 1024;
+// Sounds tried or chosen in the browser stay in memory until the app closes.
+constexpr size_t kBrowserMemoryFull = 96u * 1024 * 1024;
+constexpr size_t kBrowserMemoryLimited = 16u * 1024 * 1024;
+
+// A corner of the real sound library, for the tour: it runs without a network.
+const char kTourLibrary[] =
+    "switch-it-up sounds 1\n"
+    "sound\tsounds/kicks/808.wav\t53782\t560\tEKVelika\tCC0-1.0\n"
+    "sound\tsounds/kicks/acoustic-hard.wav\t66784\t695\tmenegass\tCC0-1.0\n"
+    "sound\tsounds/kicks/acoustic-soft.wav\t54040\t562\tmenegass\tCC0-1.0\n"
+    "sound\tsounds/kicks/ada.wav\t9816\t102\tadammusic18\tCC0-1.0\n"
+    "sound\tsounds/kicks/boom.wav\t329188\t1714\tSnapper4298\tCC0-1.0\n"
+    "sound\tsounds/kicks/chip.wav\t20100\t104\tIanStarGem\tCC0-1.0\n"
+    "sound\tsounds/kicks/elec-hollow.wav\t29932\t156\tlooppool\tCC0-1.0\n"
+    "sound\tsounds/kicks/elec-soft.wav\t26240\t136\tlooppool\tCC0-1.0\n"
+    "sound\tsounds/kicks/fat.wav\t22336\t232\tcubix\tCC0-1.0\n"
+    "sound\tsounds/kicks/gas.wav\t42970\t447\tmenegass\tCC0-1.0\n"
+    "sound\tsounds/kicks/haus.wav\t42272\t220\tRodrigo The Mad\tCC0-1.0\n"
+    "sound\tsounds/kicks/heavy.wav\t25978\t270\tZajo\tCC0-1.0\n"
+    "sound\tsounds/kicks/jazz.wav\t140040\t729\ttripjazz\tCC0-1.0\n"
+    "sound\tsounds/kicks/klub.wav\t70864\t369\tzgump\tCC0-1.0\n"
+    "sound\tsounds/kicks/mehackit.wav\t163152\t850\thullum\tCC0-1.0\n"
+    "sound\tsounds/kicks/pure.wav\t41636\t433\tEKVelika\tCC0-1.0\n"
+    "sound\tsounds/kicks/sone.wav\t78556\t409\tsoneproject\tCC0-1.0\n"
+    "sound\tsounds/kicks/tek.wav\t46172\t240\tDWSD\tCC0-1.0\n"
+    "sound\tsounds/kicks/zome.wav\t88312\t460\tDolfeus\tCC0-1.0\n"
+    "sound\tsounds/kicks/zum.wav\t25312\t132\tn1ghthawk\tCC0-1.0\n"
+    "sound\tsounds/snares/acoustic-hard.wav\t42758\t445\tmenegass\tCC0-1.0\n"
+    "sound\tsounds/snares/acoustic-soft.wav\t30264\t315\tmenegass\tCC0-1.0\n"
+    "sound\tsounds/claps/snap-2.wav\t33484\t174\tPeram\tCC0-1.0\n"
+    "sound\tsounds/claps/snap.wav\t59176\t308\tSoundCollectah\tCC0-1.0\n"
+    "sound\tsounds/hats/acoustic-closed.wav\t19912\t207\tmenegass\tCC0-1.0\n"
+    "sound\tsounds/hats/acoustic-open.wav\t173266\t1804\tmenegass\tCC0-1.0\n"
+    "sound\tsounds/cymbals/crash-hard.wav\t157372\t1639\tmenegass\tCC0-1.0\n"
+    "sound\tsounds/cymbals/crash-soft.wav\t91218\t950\tmenegass\tCC0-1.0\n"
+    "sound\tsounds/toms/elec-fuzz.wav\t71428\t372\tlooppool\tCC0-1.0\n"
+    "sound\tsounds/toms/hi-hard.wav\t70860\t738\tmenegass\tCC0-1.0\n"
+    "sound\tsounds/percussion/bell-2.wav\t1047320\t5455\thullum\tCC0-1.0\n"
+    "sound\tsounds/percussion/bell.wav\t1290132\t6719\tAlaskaRobotics\tCC0-1.0\n"
+    "sound\tsounds/bass/dnb-f.wav\t167192\t871\tExsomniel\tCC0-1.0\n"
+    "sound\tsounds/bass/drop-c.wav\t452956\t2359\tani_music\tCC0-1.0\n"
+    "sound\tsounds/tones/beep.wav\t10200\t106\tlooppool\tCC0-1.0\n"
+    "sound\tsounds/tones/bell.wav\t26758\t278\tlooppool\tCC0-1.0\n"
+    "sound\tsounds/voices/burp.wav\t76200\t793\tanas76\tCC0-1.0\n"
+    "sound\tsounds/voices/glitch-robot-1.wav\t196480\t1023\thullum\tCC0-1.0\n"
+    "sound\tsounds/fx/backspin.wav\t203804\t1061\til112\tCC0-1.0\n"
+    "sound\tsounds/fx/crow.wav\t46186\t481\tdavidworksonline\tCC0-1.0\n"
+    "sound\tsounds/ambient/choir.wav\t301784\t1572\tExsomniel\tCC0-1.0\n"
+    "sound\tsounds/ambient/drone.wav\t846464\t4408\tAutistic Lucario\tCC0-1.0\n"
+    "sound\tsounds/loops/3d-printer.wav\t1528208\t7959\thullum\tCC0-1.0\n"
+    "sound\tsounds/loops/arovane-a.wav\t2835364\t14767\tUwe Zahn (Arovane)\tCC0-1.0\n";
 
 float approach(float value, float target, float rate, double dt) {
     const float amount = 1.0f - std::exp(-rate * static_cast<float>(dt));
@@ -161,6 +213,14 @@ bool App::init(const AppOptions& options) {
         toast("no audio device found", 4.0f);
     }
 
+    // The sounds the player chose in the browser, and the library they come from.
+    // Without a window there is no network either, so the tour always looks the same.
+    padSoundsPath_ = dataDir_ + "pad-sounds.txt";
+    soundBrowser_.reset(new SoundBrowser);
+    sounds_.setExtraBudget(platform::limitedMemory() ? kBrowserMemoryLimited : kBrowserMemoryFull);
+    library_.start(dataDir_, !options_.headless);
+    restorePadSounds();
+
     sounds_.loadUserSamples(samplesDir, platform::limitedMemory() ? kSampleMemoryLimited : kSampleMemoryFull);
 
     if (platform::limitedMemory() && ui.toastTime <= 0.0f) {
@@ -253,10 +313,12 @@ void App::update(double dt) {
     ui.time += dt;
     if (input_.quitRequested()) running_ = false;
 
+    const bool samplesLoading = sounds_.loading();  // asked first, so the last file is in by the time it says no
     const int arrived = sounds_.poll(engine_);
     (void)arrived;
-    if (!sounds_.loading() && !samplesAnnounced_) {
+    if (!samplesLoading && !samplesAnnounced_) {
         samplesAnnounced_ = true;
+        restoreCardSounds();
         logLine("%d of your samples loaded%s", sounds_.userSampleCount(),
                 sounds_.outOfMemory() ? ", then the memory for samples was full" : "");
         if (sounds_.outOfMemory()) {
@@ -269,7 +331,9 @@ void App::update(double dt) {
     ui.shift = input_.held(Button::ZL);
     ui.erasing = input_.held(Button::ZL | Button::ZR);
     ui.recordArmed = ui.recordLatch || (input_.held(Button::ZR) && !ui.shift);
+    if (soundBrowserOpen()) ui.recordArmed = false;  // trying sounds must not write hits into the beat
     for (PadVisual& pad : ui.pads) pad.pressed = false;
+    pollLibrary();
 
     handleButtons(dt);
     handleTouches(dt);
@@ -302,6 +366,11 @@ void App::handleButtons(double dt) {
 
     if (ui.helpOpen) {
         if (input_.pressed(Button::A | Button::B | Button::Plus | Button::Minus)) ui.helpOpen = false;
+        return;
+    }
+    if (soundBrowserOpen()) {
+        // The beat may start and stop under the panel, to hear a sound in it. The other buttons are the panel's.
+        if (input_.pressed(Button::Plus) && !ui.shift) togglePlay();
         return;
     }
 
@@ -355,6 +424,13 @@ void App::handleButtons(double dt) {
         engine_.setSwing(static_cast<float>(next) / 100.0f);
         toast("swing " + std::to_string(next) + "%");
     }
+    // The plain click opens the sound browser for the selected pad. Not where no pad is selected: on drift, and in
+    // the mixer while a group fader is picked. Not with ZR held either: that is the record button, and the browser
+    // stays shut while it is down.
+    const bool padSelected = ui.module != Module::Drift && !(ui.module == Module::Mixer && ui.mixerBus >= 0);
+    if (input_.pressed(Button::StickR) && !ui.shift && !input_.held(Button::ZR) && padSelected) {
+        openSoundBrowser(ui.selectedPad);
+    }
 }
 
 void App::handleTouches(double dt) {
@@ -365,6 +441,8 @@ void App::handleTouches(double dt) {
             petPicker_->claim(*this, touch);
         } else if (ui.helpOpen) {
             helpOverlay_->claim(*this, touch);
+        } else if (soundBrowserOpen()) {
+            soundBrowser_->claim(*this, touch);
         } else if (!topBar_->claim(*this, touch)) {
             if (ui.module == Module::Pads) {
                 padsScreen_->claim(*this, touch);
@@ -383,6 +461,8 @@ void App::handleTouches(double dt) {
         petPicker_->update(*this, dt);
     } else if (ui.helpOpen) {
         helpOverlay_->update(*this, dt);
+    } else if (soundBrowserOpen()) {
+        soundBrowser_->update(*this, dt);
     } else if (ui.module == Module::Pads) {
         padsScreen_->update(*this, dt);
     } else if (ui.module == Module::Sequencer) {
@@ -456,6 +536,7 @@ uint32_t App::projectFingerprint() const {
     add(static_cast<uint32_t>(std::lround(engine_.tempo() * 10.0f)));
     add(static_cast<uint32_t>(std::lround(engine_.swing() * 100.0f)));
     add(static_cast<uint32_t>(shownPattern()));
+    add(static_cast<uint32_t>(engine_.drift().droneSound() * 16 + engine_.drift().bellSound()));
     const Drift& drift = engine_.drift();
     const int driftSettings[] = {drift.on() ? 1 : 0, drift.key(),     drift.scale(),  drift.octave(),
                                  drift.level(),      drift.tone(),    drift.motion(), drift.fireflies(),
@@ -563,6 +644,7 @@ void App::toggleDrone() {
 }
 
 void App::openPetPicker() {
+    if (soundBrowserOpen()) return;  // one panel at a time: a sound is being chosen
     ui.petPickerOpen = true;
     ui.petPickerAge = 0.0f;
     ui.helpOpen = false;
@@ -674,6 +756,112 @@ void App::toast(const std::string& message, float seconds) {
 }
 
 // ---------------------------------------------------------------------------
+// Sounds chosen in the browser
+// ---------------------------------------------------------------------------
+
+bool App::soundBrowserOpen() const { return soundBrowser_ && soundBrowser_->isOpen(); }
+
+void App::openSoundBrowser(int pad) {
+    if (!soundBrowser_ || soundBrowser_->isOpen() || ui.helpOpen || ui.petPickerOpen || ui.erasing) return;
+    if (pad < 0 || pad >= kNumPads) return;
+    selectPad(pad);
+    soundBrowser_->open(*this, pad);
+}
+
+bool App::savePadSounds() {
+    if (options_.headless) return true;  // the tour leaves nothing behind
+    const bool ok = makeDirectories(dataDir_.substr(0, dataDir_.size() - 1)) &&
+                    writeTextFile(padSoundsPath_, serializePadSources(sounds_.sources()));
+    if (!ok) logLine("could not save %s", padSoundsPath_.c_str());
+    return ok;
+}
+
+// Reads pad-sounds.txt and puts the chosen sounds back on their pads. Kit
+// sounds go on at once, library sounds as soon as the worker has read (or
+// downloaded) them, sounds from the samples folder once that has been read.
+void App::restorePadSounds() {
+    recoverTextFile(padSoundsPath_);
+    std::string text;
+    if (!readTextFile(padSoundsPath_, text)) return;  // nothing was ever chosen
+    PadSources sources;
+    if (!parsePadSources(text, sources)) {
+        // Keep the file, so the next choice does not write over something that could be repaired.
+        const std::string kept = padSoundsPath_ + ".broken";
+        std::remove(kept.c_str());
+        std::rename(padSoundsPath_.c_str(), kept.c_str());
+        logLine("pad-sounds.txt could not be read, kept as %s", kept.c_str());
+        return;
+    }
+    sounds_.sources() = sources;
+    int count = 0;
+    for (int pad = 0; pad < kNumPads; ++pad) {
+        const PadSource& source = sources[static_cast<size_t>(pad)];
+        if (source.kind == PadSourceKind::Default) continue;
+        ++count;
+        if (source.kind == PadSourceKind::Kit) {
+            sounds_.applySource(engine_, pad, source);
+        } else if (source.kind == PadSourceKind::Library) {
+            restoreTickets_.push_back(library_.request(pad, source, false));
+        }
+    }
+    if (count > 0) logLine("%d pads play a sound chosen in the browser", count);
+}
+
+void App::restoreCardSounds() {
+    for (int pad = 0; pad < kNumPads; ++pad) {
+        const PadSource& source = sounds_.sources()[static_cast<size_t>(pad)];
+        if (source.kind != PadSourceKind::Card) continue;
+        // Most of these files are in memory already, for banks c and d.
+        if (!sounds_.applySource(engine_, pad, source)) {
+            restoreTickets_.push_back(library_.request(pad, source, false));
+        }
+    }
+}
+
+// Takes what the library worker finished: sounds the browser asked for, and
+// saved pad sounds that arrive after the start.
+void App::pollLibrary() {
+    for (SoundLibrary::Result& result : library_.poll()) {
+        std::string error = result.error;
+        bool ok = false;
+        if (result.sample) {
+            const std::string key = SoundBank::sourceKey(result.source);
+            if (sounds_.sampleFor(key)) {
+                ok = true;  // loaded twice: the first copy stays
+            } else if (!sounds_.roomFor(result.sample->data.size() * sizeof(float))) {
+                error = "the memory for sounds is full. restart the app to try more";
+            } else {
+                sounds_.keepSample(key, std::move(result.sample));
+                ok = true;
+            }
+        }
+
+        const auto restoring = std::find(restoreTickets_.begin(), restoreTickets_.end(), result.ticket);
+        if (restoring == restoreTickets_.end()) {
+            soundBrowser_->loaded(*this, result.ticket, ok, error);
+            continue;
+        }
+        restoreTickets_.erase(restoring);
+        const bool stillWanted = sounds_.sources()[static_cast<size_t>(result.pad)] == result.source;
+        if (!ok) {
+            ++restoreFailures_;
+        } else if (!stillWanted) {
+            // The player chose something else for this pad in the meantime.
+        } else if (soundBrowser_->isOpen() && soundBrowser_->pad() == result.pad) {
+            soundBrowser_->padRestored(*this, result.source);
+        } else {
+            sounds_.applySource(engine_, result.pad, result.source);
+        }
+        if (restoreTickets_.empty() && restoreFailures_ > 0) {
+            toast(restoreFailures_ == 1 ? "1 pad sound could not be loaded"
+                                        : std::to_string(restoreFailures_) + " pad sounds could not be loaded",
+                  4.0f);
+            restoreFailures_ = 0;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Drawing
 // ---------------------------------------------------------------------------
 
@@ -695,6 +883,7 @@ void App::draw() {
         mixerScreen_->draw(*this);
     }
     drawToast();
+    if (soundBrowserOpen()) soundBrowser_->draw(*this);
     if (ui.helpOpen) helpOverlay_->draw(*this);
     if (ui.petPickerOpen) petPicker_->draw(*this);
 }
@@ -810,6 +999,39 @@ void App::runTour() {
     press(Button::Plus);  // stop
     ui.recordLatch = false;
 
+    // The sound browser, opened by a finger that rests on a pad. A corner of the
+    // library stands in for the one online, with three of its kicks already on the card.
+    const auto onCard = [this](const char* path, size_t bytes, const Sample& from) {
+        const std::string target = library_.libraryPath(path);
+        makeDirectories(target.substr(0, target.find_last_of('/')));
+        std::vector<float> audio = from.data;
+        audio.resize((bytes - 44) / 2, 0.0f);  // exactly the size the list promises
+        saveWav16(target, audio.data(), static_cast<int>(audio.size()) / from.channels, from.channels, from.rate);
+    };
+    onCard("sounds/kicks/808.wav", 53782, sounds_.kit(0).sounds[0].sample);
+    onCard("sounds/kicks/ada.wav", 9816, sounds_.kit(1).sounds[0].sample);
+    onCard("sounds/kicks/boom.wav", 329188, sounds_.kit(0).sounds[3].sample);
+    library_.useIndex(kTourLibrary, IndexState::Fresh);
+    advance(60, idle);
+
+    const Rect kickPad = PadsScreen::padRect(0);
+    advance(30, touchAt(kickPad.centerX(), kickPad.centerY()));  // a finger rests on the kick
+    shot("11a-pads-hold");
+    advance(10, touchAt(kickPad.centerX(), kickPad.centerY()));  // long enough: the browser opens
+    advance(4, idle);
+    const Rect firstRow = SoundBrowser::rowRect(0);
+    advance(2, touchAt(firstRow.centerX(), firstRow.centerY()));  // try the 808
+    advance(1, idle);
+    while (library_.busy()) SDL_Delay(1);  // the worker reads the file in its own time
+    advance(2, idle);
+    press(Button::Down);
+    press(Button::Down);
+    shot("11b-sound-browser");
+
+    press(Button::X);  // keep it
+    advance(20, idle);
+    shot("11c-pads-new-sound");
+
     // The ambient machine: a drone in a minor, fireflies, and a finger on the pond.
     setModule(Module::Drift);
     engine_.drift().setKey(9);
@@ -824,7 +1046,8 @@ void App::runTour() {
     for (int i = 0; i < 16; ++i) advance(1, touchAt(pond.x + 300.0f + 4.0f * i, pond.y + 200.0f + 12.0f * i));
     press(Button::Down);
     press(Button::Down);
-    press(Button::X);
+    press(Button::Down);
+    press(Button::X);  // the next drone sound
     advance(4, touchAt(pond.x + 364.0f, pond.y + 392.0f));
     shot("13-drift-playing");
 
