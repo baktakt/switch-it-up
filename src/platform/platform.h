@@ -2,6 +2,7 @@
 // One of platform_switch.cpp or platform_desktop.cpp is compiled in.
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 #include <SDL.h>
@@ -40,6 +41,41 @@ int audioBufferFrames();
 
 // Called once on the audio thread, before it renders for the first time.
 void audioThreadStarted();
+
+// --- Sound without SDL in between -------------------------------------------
+//
+// The Switch plays sound in pieces of kDirectAudioPieceFrames frames, one per
+// tick of its audio renderer, 200 times a second. Handing the renderer those
+// pieces directly makes a hit sound sooner than SDL's audio driver can, which
+// waits for news about every buffer before it fetches the next. How many
+// pieces to hand over and when is decided in core/audio_feed.h. The thread
+// that does it belongs to AudioOutput. What is here is the device itself.
+
+constexpr int kDirectAudioPieceFrames = 240;
+
+// Sets the sound system up to be fed directly. False when this device has no
+// such way, or when it could not be set up: `problem` then says why, and is
+// empty for a device that simply has none. SDL's audio device must be closed.
+bool directAudioOpen(std::string& problem);
+void directAudioClose();
+
+// The rest is for the one thread that feeds, between open and close.
+
+// Waits for the next tick of the sound system, for `milliseconds` at most.
+// False when none came in that time.
+bool directAudioWait(int milliseconds);
+
+// One exchange with the sound system. It is told about the pieces queued
+// since the exchange before, and tells how many pieces it has played so far.
+// `room` is how many pieces can be queued now. False when it refused.
+bool directAudioUpdate(uint32_t& played, int& room);
+
+// The memory of the piece that would be queued next: stereo, 16 bits,
+// kDirectAudioPieceFrames frames. Null when there is no room for one.
+int16_t* directAudioPiece();
+
+// Queues the piece that was just filled in. The next update hands it over.
+bool directAudioQueue();
 
 const char* name();
 

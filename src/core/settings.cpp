@@ -28,6 +28,7 @@ std::string serializeSettings(const Settings& settings) {
     std::string text = std::string(kHeader) + " 1\n";
     if (settings.pet != Pet::Unset) text += std::string("pet ") + petName(settings.pet) + "\n";
     if (validAudioBuffer(settings.audioBuffer)) text += "audio-buffer " + std::to_string(settings.audioBuffer) + "\n";
+    if (settings.audioBuffered) text += "audio-output buffered\n";
     return text;
 }
 
@@ -53,6 +54,9 @@ bool parseSettings(Settings& settings, const std::string& text) {
                 validAudioBuffer(static_cast<int>(frames))) {
                 settings.audioBuffer = static_cast<int>(frames);
             }
+        } else if (key == "audio-output") {
+            // "direct" is what the app does anyway where it can.
+            settings.audioBuffered = value == "buffered";
         }
     }
     return true;
