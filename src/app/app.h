@@ -97,12 +97,12 @@ struct UiState {
     float toastTime = 0.0f;
 };
 
+class SoundBrowser;  // app/sound_browser.h
 class TopBar;
 class PadsScreen;
 class SequencerScreen;
 class DriftScreen;
 class HelpOverlay;
-class SoundBrowser;
 
 class App {
 public:

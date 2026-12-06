@@ -1,9 +1,10 @@
-// The sound browser. See the class comment in widgets.h.
+// The sound browser. See the class comment in sound_browser.h.
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <string>
 
+#include "app/sound_browser.h"
 #include "app/widgets.h"
 #include "core/files.h"
 

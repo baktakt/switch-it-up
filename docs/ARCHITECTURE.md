@@ -267,10 +267,6 @@ and replaces the old file only when the new one is complete, so a full card
 never leaves half a project behind. If the app is cut off between those two
 steps, the next start finishes the job.
 
-**Pad sounds** chosen in the browser are in `pad-sounds.txt`, one line per
-pad, written the same careful way. A file that cannot be read is kept as
-`pad-sounds.txt.broken` and the pads keep their own sounds.
-
 **WAV files** go through a parser of our own (`core/wav.cpp`) that accepts
 8, 16, 24 and 32 bit PCM and 32 and 64 bit float, checks every size it reads
 and never trusts the lengths in the header. It is covered by tests with
@@ -278,6 +274,10 @@ broken and truncated files. A file from the internet must not be able to
 crash the app. The same goes for numbers: the engine ignores a tempo or a
 level that is not a finite number, because a NaN in the clock would stall
 it.
+
+**Pad sounds** chosen in the browser are in `pad-sounds.txt`, one line per
+pad, written the same careful way as a project. A file that cannot be read
+is kept as `pad-sounds.txt.broken` and the pads keep their own sounds.
 
 ## Tests and the tour
 
