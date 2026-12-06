@@ -14,7 +14,9 @@ Everyone taking part is expected to follow the [code of conduct](CODE_OF_CONDUCT
 - **Report bugs and share ideas.** Use the [issue forms](https://github.com/baktakt/switch-it-up/issues/new/choose).
 - **Make sounds.** The built-in kits are synthesised in
   [`src/core/kits.cpp`](src/core/kits.cpp). Better drums and whole new kits are
-  welcome.
+  welcome. Samples you recorded or made yourself go to the
+  [sound library](https://github.com/baktakt/switch-it-up-sounds), which has
+  its own guide.
 - **Write code.** The [roadmap](docs/ROADMAP.md) lists what is planned. For
   anything larger than a fix, open an issue first so we can agree on the
   direction before you spend your time.
@@ -28,7 +30,7 @@ You do not need a Switch to work on the app. The desktop build runs the same
 code with the keyboard and mouse standing in for buttons and touch.
 
 ```sh
-# Debian or Ubuntu: sudo apt install build-essential cmake ninja-build libsdl2-dev libsdl2-ttf-dev
+# Debian or Ubuntu: sudo apt install build-essential cmake ninja-build libsdl2-dev libsdl2-ttf-dev libcurl4-openssl-dev
 # macOS:            brew install cmake ninja sdl2 sdl2_ttf pkg-config
 cmake --preset desktop
 cmake --build --preset desktop
@@ -39,7 +41,7 @@ ctest --preset desktop
 The keys are listed in [docs/CONTROLS.md](docs/CONTROLS.md#desktop-build).
 
 To build the `.nro` you need Docker, or devkitPro with the `switch-dev`,
-`switch-sdl2` and `switch-sdl2_ttf` packages:
+`switch-sdl2`, `switch-sdl2_ttf` and `switch-curl` packages:
 
 ```sh
 docker run --rm -v "$PWD":/src -w /src devkitpro/devkita64 \
@@ -68,7 +70,12 @@ short and explains how the parts fit together.
    beat. `python3 tools/screenshots.py` refreshes the pictures the README
    uses.
 5. If you changed a sound, listen to it:
-   `./build/desktop/siu-render --kits out` writes every sound as a WAV file.
+   `./build/desktop/siu-render --kits out` writes every sound as a WAV file,
+   and `./build/desktop/siu-render --drift out.wav 40 organ glass` renders
+   drift with the drone and bell sound you name.
+   If you changed how sounds are downloaded, try it against a library:
+   `./build/desktop/siu-sounds data sounds/kicks/808.wav` fetches the list
+   and that sound into the folder `data`, the way the app would.
 6. Format the files you touched with `clang-format -i`.
 7. Open a pull request. Say what changed and why, and whether you tried it on
    a console. CI builds the desktop version, runs the tests and the tour,
@@ -87,7 +94,11 @@ short and explains how the parts fit together.
   matters on the Switch.
 - **All pad hits go through `App::hitPad`,** whatever their source.
 - **Never trust a file.** Samples and projects come from SD cards and from the
-  internet. Check every size and every index you read from one.
+  internet. Check every size and every index you read from one. A name that
+  comes from the network must be checked before it becomes a path on the
+  card (`isSafeLibraryPath`).
+- **Nothing waits for the network.** Downloads run on the library's worker
+  thread. The screen and the sound never do.
 - **Names.** Types are `UpperCamelCase`, functions and variables
   `lowerCamelCase`, constants `kLikeThis`, private members end in an
   underscore. Everything lives in the namespace `siu`.
@@ -100,7 +111,10 @@ short and explains how the parts fit together.
 Everything in this repository must be free to share under its licence.
 
 - Sounds are synthesised by the code or recorded by you for this project. No
-  samples from sample packs, records, games or other instruments.
+  samples from sample packs, records, games or other instruments. Sample
+  files do not go into this repository at all: they live in the
+  [sound library](https://github.com/baktakt/switch-it-up-sounds), where
+  every file has a licence and a source on record.
 - A new third-party asset, such as a font, needs a licence that allows
   redistribution, its licence text next to it, and a credit in the README.
 - No names, logos, layouts or artwork from other products, and nothing that

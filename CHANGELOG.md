@@ -20,6 +20,19 @@ round of testing on real consoles.
 - Live recording with quantise, erase by pad, one level of undo.
 - Two built-in kits with 32 sounds, synthesised when the app starts.
 - Loading of up to 32 WAV files from `/switch/switch-it-up/samples/`.
+- Sound browser: hold a pad, or press the right stick in, to put another
+  sound on it. It lists the free sounds of the
+  [sound library](https://github.com/baktakt/switch-it-up-sounds) by kind,
+  the WAV files on the card and the built-in kits. A sound goes on the pad
+  when you try it, `keep` saves the choice and `cancel` puts the old sound
+  back. Library sounds are downloaded over HTTPS when they are first tried
+  and kept on the SD card, so they work offline afterwards.
+- Five sounds for the drone of drift (warm, hollow, organ, shimmer, pure) and
+  five for its bells (bell, glass, mallet, pluck, drop), picked on the drift
+  screen and saved with the project. `siu-render --drift` takes their names
+  to render them.
+- `siu-sounds`, a desktop tool that downloads from a sound library the way
+  the app does, for trying out a library of your own.
 - Tap tempo, metronome, autosave of the project to the SD card.
 - Help panel with all controls, and a mascot that follows the beat.
 - A log file in the app's folder that records how each run started and how

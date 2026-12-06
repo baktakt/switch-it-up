@@ -25,9 +25,15 @@ instrument.
   grid. Hold ZL and ZR and hit a pad to erase it.
 - **Your own samples.** Drop WAV files in a folder on the SD card and they
   show up on banks c and d.
+- **A library of free sounds.** Hold a pad and a list opens with kicks,
+  snares, hats, basses, voices, loops and more, sorted by kind. Tap a sound
+  to hear it on the pad, press keep and it stays there. Sounds come from the
+  [sound library](https://github.com/baktakt/switch-it-up-sounds) over the
+  internet and are kept on the SD card, so they work offline from then on.
 - **Drift, the ambient machine.** Pick a key and a scale and start a drone
   that breathes and slowly changes, while fireflies wander over a night pond
-  and ring soft bells in the same scale. Touch the pond to play notes on top,
+  and ring soft bells in the same scale. The drone and the bells have five
+  sounds each to choose from. Touch the pond to play notes on top,
   then go back to the pads: the drone keeps playing under your beat.
 - **The small things.** Tap tempo, metronome, undo, autosave, and a mascot
   that squashes on the kick and blinks on the hats.
@@ -66,10 +72,12 @@ test on hardware and help when something goes wrong.
 | L / R | Previous / next bank | Previous / next pattern |
 | ZR | Hold to record your hits | Hold and hit a pad to erase it |
 | Left stick click | Tap the tempo | Metronome |
-| Right stick click | | Step through swing amounts |
+| Right stick click | Pick another sound for the pad | Step through swing amounts |
 | + | Play / stop | Save |
 | - | Pads, sequencer, drift | Undo |
 | + and - held together | Exit | |
+
+Hold a finger on a pad for a moment and the sound browser opens for that pad.
 
 In the sequencer the D-pad moves the cursor, A turns a step on or off, X and Y
 make it louder or softer. In drift, A starts and stops the drone, the D-pad
@@ -89,6 +97,34 @@ creates the folder the first time it runs.
 - The file name becomes the pad label, so `01-fat_kick.wav` shows as
   `01 fat kick`.
 
+## Sounds from the library
+
+![The sound browser with the kicks of the library](docs/images/sounds.png)
+
+Hold a finger on a pad for a moment, or press the right stick in, and the
+sound browser opens for that pad. The pad still plays when you touch it: the
+browser only opens when the finger stays.
+
+- On the left are the kinds of sound: the folders of the
+  [sound library](https://github.com/baktakt/switch-it-up-sounds), the WAV
+  files on your card and the two built-in kits. Any sound can go on any pad.
+- Tap a sound, or press A, and it goes on the pad and plays. Start the beat
+  with + to hear it in place.
+- `keep` (or X) keeps it. `cancel` (or B) puts the old sound back.
+
+A sound is downloaded the first time you try it, so the console has to be
+online for that. It is then kept in `/switch/switch-it-up/library/` and works
+without a network. A dot marks the sounds that are on your card, a ring the
+ones that are still online only. What you chose comes back the next time the
+app starts.
+
+Every sound in the library is free to use, in your own music too. Its licence
+is CC0, or CC BY 4.0, which asks you to credit the author. The browser shows
+the author and the licence of each sound. The
+[sound library](https://github.com/baktakt/switch-it-up-sounds) has its own
+repository, where you can add sounds or start a library of your own and
+[point the app at it](docs/INSTALL.md#sounds-from-another-library).
+
 ## Build from source
 
 The app is plain C++17 with SDL2. The same code builds for the Switch and for
@@ -97,13 +133,16 @@ the desktop, which is where most development happens.
 ### Desktop
 
 ```sh
-# Debian or Ubuntu: sudo apt install build-essential cmake ninja-build libsdl2-dev libsdl2-ttf-dev
+# Debian or Ubuntu: sudo apt install build-essential cmake ninja-build libsdl2-dev libsdl2-ttf-dev libcurl4-openssl-dev
 # macOS:            brew install cmake ninja sdl2 sdl2_ttf pkg-config
 cmake --preset desktop
 cmake --build --preset desktop
 ctest --preset desktop
 ./build/desktop/switch-it-up
 ```
+
+libcurl is what downloads from the sound library. Without it the desktop
+build still works and plays what is on the disk.
 
 Linux is what CI builds and tests. macOS should work the same way but is not
 checked automatically. On Windows the simplest route is WSL with the Linux
@@ -123,7 +162,7 @@ The result is `build/switch/switch-it-up.nro`.
 ### Switch, with devkitPro installed
 
 Install [devkitPro](https://devkitpro.org/wiki/Getting_Started) with the
-`switch-dev`, `switch-sdl2` and `switch-sdl2_ttf` packages, then:
+`switch-dev`, `switch-sdl2`, `switch-sdl2_ttf` and `switch-curl` packages, then:
 
 ```sh
 cmake --preset switch
@@ -134,10 +173,10 @@ cmake --build --preset switch
 
 ```
 src/core      audio engine, sequencer, kits, WAV and project files (no SDL, no libnx)
-src/app       screens, widgets, drawing, input handling
+src/app       screens, widgets, drawing, input handling, the sound library
 src/platform  the two places that know the hardware: Switch and desktop
-tests         unit tests for the core and the input handling
-tools         offline renderer for the kits, the demo and drift, icon generator
+tests         unit tests for the core, the input handling and the sound library
+tools         offline renderer for the kits, the demo and drift, a sound library client, icon generator
 docs          guides, roadmap, architecture
 ```
 
@@ -160,8 +199,12 @@ Quicksand Project Authors and [JetBrains Mono](https://github.com/JetBrains/JetB
 by the JetBrains Mono Project Authors. Their licence texts are in
 [assets/fonts](assets/fonts).
 
-Built with [devkitPro](https://devkitpro.org), [libnx](https://github.com/switchbrew/libnx)
-and [SDL2](https://www.libsdl.org).
+Built with [devkitPro](https://devkitpro.org), [libnx](https://github.com/switchbrew/libnx),
+[SDL2](https://www.libsdl.org) and [curl](https://curl.se).
+
+The sounds of the [sound library](https://github.com/baktakt/switch-it-up-sounds)
+are not part of this repository. Each one has its own author and licence,
+listed in the credits of that repository.
 
 ## Disclaimer
 

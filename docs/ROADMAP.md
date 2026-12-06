@@ -28,6 +28,8 @@ from people playing it.
 - [x] Sequencer: 16 steps, 8 patterns, level and pitch per step, swing, live recording with quantise
 - [x] Two built-in kits, synthesised by the app
 - [x] Your own WAV files from the SD card
+- [x] A sound browser on every pad, with a library of free sounds that are
+  downloaded when you try them and kept on the SD card
 - [x] Master limiter, metronome, tap tempo
 - [x] One project with autosave and undo
 - [x] Visual style, first version: module colours, pad animations, one mascot
@@ -70,8 +72,12 @@ WAV, all in handheld mode.
    uncertain on this platform and needs an experiment first.
 
 Ideas for drift: record notes from the pond into the sequencer, let the
-fireflies follow the tempo of the beat, a granular layer built from your own
+fireflies follow the tempo of the beat, fireflies that ring a sound from the
+sound library instead of a bell, a granular layer built from your own
 samples, and pads that play tones in the drone's scale.
+
+Ideas for the sound browser: whole kits to load in one go, a search by name,
+favourites, and a way to tune a sound to the key of the beat.
 
 Not planned for now: online sharing, synthesiser engines beyond the drum
 synthesis and drift, plugin formats.
