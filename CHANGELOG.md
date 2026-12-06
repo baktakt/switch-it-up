@@ -56,6 +56,12 @@ round of testing on real consoles.
 
 ### Fixed
 
+- Distorted sound on the console. The app handed the console's sound system
+  buffers of 512 frames, which is less than it can take without running dry,
+  so it played many short gaps a second. The buffers are 1024 frames now,
+  the audio thread no longer has the lowest priority, and the app measures
+  whether the sound card keeps up: if it does not, it enlarges the buffers
+  by itself, says so, and remembers the size in `settings.txt`.
 - The limiter cut the top off every wave that was too loud. That added
   about 1.5 % of distortion to a loud bass note and flattened the loudest
   hits of a full beat. It now looks 2 ms ahead and turns the volume down

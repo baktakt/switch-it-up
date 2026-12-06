@@ -137,6 +137,28 @@ loudest hits, so the limiter works on every one of them and the beat sounds
 pressed together. That is a choice of level, not a fault: with the main
 fader at 6 the same beat barely touches the limiter.
 
+## From the engine to the sound card
+
+`app/audio_output.cpp` opens an SDL audio device at 48 kHz, 16 bit stereo.
+SDL's audio thread calls back for every buffer and the callback has the
+engine render it.
+
+How many frames a buffer holds is the platform's choice
+(`platform::audioBufferFrames`): 512 on the desktop, 1024 on the Switch.
+Small buffers mean little delay between a press and its sound. But a sound
+card that is handed buffers too small for it runs dry between them and plays
+gaps, many times a second, and that does not sound like gaps: it sounds
+distorted.
+
+So the app measures (`core/audio_health.h`). Every callback notes when it
+was asked and how many frames the engine had rendered by then. Once a frame
+the UI thread compares the two, over windows of two seconds. A healthy sound
+card takes 48000 frames a second. One that takes less than 98.5 % of that,
+three windows in a row, is running dry: the app then opens the device again
+with buffers twice as large, says so on the screen, and keeps the size in
+`settings.txt` (`audio-buffer 2048`) so the next start begins there. The
+log has a line for each of these steps, all starting with `audio:`.
+
 ## Drift, the ambient machine
 
 `core/drift.h` is a small synthesiser that the engine owns and mixes in at
@@ -313,10 +335,12 @@ and replaces the old file only when the new one is complete, so a full card
 never leaves half a project behind. If the app is cut off between those two
 steps, the next start finishes the job.
 
-**Settings** (`core/settings.h`) hold what belongs to the player and not to
-a beat, for now the mascot they picked. They live in `settings.txt` next to
-the project, are written the same safe way, and are read once at the start.
-A missing file means a first start: the app asks for a mascot.
+**Settings** (`core/settings.h`) hold what belongs to the player and the
+device and not to a beat: the mascot they picked and, if the app had to
+enlarge them, the size of the sound buffers. They live in `settings.txt`
+next to the project, are written the same safe way, and are read once at
+the start. A file without a mascot means a first start: the app asks for
+one.
 
 **WAV files** go through a parser of our own (`core/wav.cpp`) that accepts
 8, 16, 24 and 32 bit PCM and 32 and 64 bit float, checks every size it reads
@@ -346,7 +370,15 @@ is kept as `pad-sounds.txt.broken` and the pads keep their own sounds.
 - Buttons and touch are read straight from libnx (`padUpdate`,
   `hidGetTouchScreenStates`). SDL's joystick subsystem is not started.
 - Sound goes through SDL's audio device, which sits on the system's audio
-  renderer, at 48 kHz, 16 bit stereo, 512 frames per buffer.
+  renderer, at 48 kHz, 16 bit stereo, 1024 frames per buffer. SDL's driver
+  hands the renderer one buffer at a time and waits until it is told that
+  the buffer plays. The renderer works in steps of 240 frames and that news
+  arrives two steps late, so a buffer has to last longer than three steps,
+  720 frames, or the renderer runs dry before the next one is there. With
+  512 frames the sound broke up on real consoles.
+- SDL gives its audio thread the lowest priority there is on this platform.
+  The callback raises it when it first runs (`platform::audioThreadStarted`),
+  so that drawing and downloads cannot hold the sound up.
 - `appletGetAppletType` tells the app whether it has the full memory of the
   console. In applet mode it loads fewer of your samples.
 - The network is libcurl from devkitPro (`switch-curl`), which uses the
