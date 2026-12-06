@@ -60,6 +60,7 @@ The app keeps everything in its own folder:
 | --- | --- |
 | `/switch/switch-it-up/project.siu` | Your beat. Plain text, saved by itself a few seconds after a change and when you leave. |
 | `/switch/switch-it-up/samples/` | Your WAV files. The first 32, in alphabetical order, load onto banks c and d. |
+| `/switch/switch-it-up/settings.txt` | What you picked for yourself: the mascot. Plain text. Delete it and the app asks again. |
 | `/switch/switch-it-up/log.txt` | What the app did the last time it ran: how it started, what it loaded, how smoothly it drew. Attach it to bug reports. |
 | `/switch/switch-it-up/pad-sounds.txt` | Which sound you chose for which pad in the sound browser. Plain text. Delete it and all pads play their own sounds again. |
 | `/switch/switch-it-up/library/` | The sounds you tried from the sound library, and the list of what the library has. Safe to delete: the app downloads again what it needs. |
@@ -112,7 +113,8 @@ consoles are the most useful thing you can give the project right now. Ten
 minutes are enough:
 
 1. **Start.** The app shows up in the Homebrew Menu with its icon and starts
-   without an error, from a game with R held and from the Album.
+   without an error, from a game with R held and from the Album. The first
+   time it asks you to pick a mascot.
 2. **Sound.** Pads make sound on the speakers and on headphones. Listen for
    crackles, dropouts and for a delay between touch and sound.
 3. **Touch.** Two fingers on two pads play both. The middle of a pad is
@@ -120,7 +122,7 @@ minutes are enough:
 4. **Buttons.** D-pad and B, Y, X, A play pads 1 to 8. With ZL held they play
    pads 9 to 16. L and R change the bank.
 5. **Play.** + starts the demo beat. The timing is steady, the lights above
-   the pads follow the beat and the mascot moves with it.
+   the pads follow the beat and the mascot nods and wags with it.
 6. **Sequencer.** - opens the grid. A swipe paints steps, a drag up or down
    on a step changes its level, A turns the step under the cursor on or off.
 7. **Record.** Hold ZR while the beat plays and hit pads. The hits stay in

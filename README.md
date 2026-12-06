@@ -38,14 +38,17 @@ instrument.
 - **Mixer.** A fader for every pad, plus faders for all the drums, the
   ambient machine, the metronome and the main output. Pull the drone down
   under the beat, or the hats down under the kick, while it plays.
-- **The small things.** Tap tempo, metronome, undo, autosave, and a mascot
-  that squashes on the kick and blinks on the hats.
+- **The small things.** Tap tempo, metronome, undo, autosave, and a pixel
+  mascot that nods and wags to your beat and puts on headphones to record.
+  Dog person or cat person? The app asks on the first start.
 
 | Sequencer | Drift |
 | --- | --- |
 | ![Step sequencer](docs/images/sequencer.png) | ![The drift screen with a drone in a minor](docs/images/drift.png) |
 | **Recording** | **Mixer** |
 | ![Recording a kick](docs/images/recording.png) | ![The mixer with the drone pulled down under the beat](docs/images/mixer.png) |
+
+![The question of the first start: a dog, a cat or a boombox](docs/images/mascots.png)
 
 What comes next is in the [roadmap](docs/ROADMAP.md): perform effects, a
 pattern chain with WAV export, a sample chopper, and playing the pads by
@@ -76,6 +79,7 @@ test on hardware and help when something goes wrong.
 | D-pad and B, Y, X, A | Pads 1 to 8 | Pads 9 to 16 |
 | L / R | Previous / next bank | Previous / next pattern |
 | ZR | Hold to record your hits | Hold and hit a pad to erase it |
+| ZR and right stick click | Pick your mascot | |
 | Left stick click | Tap the tempo | Metronome |
 | Right stick click | Pick another sound for the pad | Step through swing amounts |
 | + | Play / stop | Save |

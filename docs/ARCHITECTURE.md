@@ -284,6 +284,11 @@ and replaces the old file only when the new one is complete, so a full card
 never leaves half a project behind. If the app is cut off between those two
 steps, the next start finishes the job.
 
+**Settings** (`core/settings.h`) hold what belongs to the player and not to
+a beat, for now the mascot they picked. They live in `settings.txt` next to
+the project, are written the same safe way, and are read once at the start.
+A missing file means a first start: the app asks for a mascot.
+
 **WAV files** go through a parser of our own (`core/wav.cpp`) that accepts
 8, 16, 24 and 32 bit PCM and 32 and 64 bit float, checks every size it reads
 and never trusts the lengths in the header. It is covered by tests with

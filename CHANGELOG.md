@@ -35,6 +35,11 @@ round of testing on real consoles.
   the app does, for trying out a library of your own.
 - Tap tempo, metronome, autosave of the project to the SD card.
 - Help panel with all controls, and a mascot that follows the beat.
+- Pixel mascots: the first start asks whether you are a dog person (a black
+  Griffon Belge), a cat person (a Siamese) or neither (a boombox). The pick
+  is kept in `settings.txt`; ZR with a click of the right stick, or a long
+  touch on the mascot, changes it. The mascot nods and wags in time with the
+  pads and the beat and wears headphones while recording.
 - A log file in the app's folder that records how each run started and how
   smoothly it drew, for bug reports from real consoles.
 - Desktop build for development, unit tests, a scripted screenshot tour and

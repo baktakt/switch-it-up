@@ -84,8 +84,6 @@ public:
     void draw(App& app);
 };
 
-void drawMascot(Canvas& canvas, const MascotState& state, Color body, float cx, float cy);
-
 // Small shared helpers
 void drawChip(Canvas& canvas, const Rect& area, Color fill);
 const char* buttonHint(int indexInBank, bool shift);  // which button plays a pad, or nullptr
