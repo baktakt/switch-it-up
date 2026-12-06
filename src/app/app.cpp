@@ -218,9 +218,9 @@ bool App::init(const AppOptions& options) {
     if (options_.headless) {
         // No sound card in this mode: frame() runs the engine by hand.
     } else {
-        // A device that once needed a larger buffer than usual gets it again.
         audioBufferKept_ = settings.audioBuffer;
-        if (!openAudio(std::max(platform::audioBufferFrames(), audioBufferKept_))) {
+        audioBuffered_ = settings.audioBuffered;
+        if (!openAudio()) {
             logLine("no audio device: %s", SDL_GetError());
             toast("no audio device found", 4.0f);
         }
@@ -252,6 +252,7 @@ void App::shutdown() {
         logLine("%ld frames, %ld took longer than %.0f ms, the longest %.0f ms", frames_, slowFrames_,
                 kSlowFrameTime * 1000.0, worstFrame_ * 1000.0);
     }
+    if (audio_.direct()) logDirectAudio(audio_.directState());
     if (audioHealth_.windows() > 0) {
         logLine(
             "audio: %d frames per buffer, the sound card took %.1f%% of real time at its worst, %d of %d checks "
@@ -329,7 +330,15 @@ void App::frame(double dt) {
 // The sound card
 // ---------------------------------------------------------------------------
 
-bool App::openAudio(int bufferFrames) {
+// The quickest way this device has: directly where that exists, unless
+// settings.txt asks for SDL's buffers. A device that once needed a larger
+// buffer than usual gets it again.
+bool App::openAudio() {
+    if (!audioBuffered_ && openDirectAudio()) return true;
+    return openBufferedAudio(std::max(platform::audioBufferFrames(), audioBufferKept_));
+}
+
+bool App::openBufferedAudio(int bufferFrames) {
     audioHealth_.reset();
     if (!audio_.open(engine_, bufferFrames)) return false;
     const SDL_AudioSpec& spec = audio_.spec();
@@ -342,12 +351,93 @@ bool App::openAudio(int bufferFrames) {
     return true;
 }
 
+bool App::openDirectAudio() {
+    audioHealth_.reset();
+    std::string problem;
+    if (!audio_.openDirect(engine_, problem)) {
+        // Most devices have no such way, and that is not worth a word. A device that has
+        // one and could not set it up says so: without a note, the direct way is playing.
+        if (!problem.empty()) {
+            logLine("audio: the direct way could not be set up (%s)", problem.c_str());
+            toast("the quick way to play sound could not be set up: using the steady one", 5.0f);
+        }
+        return false;
+    }
+    logLine("audio: direct, %d Hz, 2 channels, pieces of %d frames", kSampleRate, audio_.bufferFrames());
+    audioWatched_ = true;
+    directAnnounced_ = false;
+    directRaised_ = 0;
+    return true;
+}
+
+// Everything the direct way counted, in one line.
+void App::logDirectAudio(const AudioOutput::DirectState& state) {
+    if (state.ahead == 0) {
+        // It never got as far as playing anything.
+        if (state.measured) {
+            logLine("audio: direct, the system tells %d ticks later what it has played (%d at best)", state.newsDelay,
+                    state.shortestNewsDelay);
+        } else {
+            logLine("audio: direct, nothing measured yet");
+        }
+        return;
+    }
+    logLine(
+        "audio: direct, %d pieces on their way, %u holes (%u ticks without sound), %u late wake-ups (the worst by "
+        "%d ticks), %u pauses, %u slow turns (the longest %.1f ms)",
+        state.ahead, state.holes, state.emptyTicks, state.lateWakes, state.latestWake, state.pauses, state.slowTurns,
+        state.longestTurn * 1000.0);
+}
+
+// Follows the direct way: what it found out goes to the log, and when it does
+// not hold up, sound goes through SDL's buffers for the rest of this run. The
+// next start tries again: a busy moment should not cost the quick way for good.
+void App::updateDirectAudio() {
+    const AudioOutput::DirectState state = audio_.directState();
+    if (state.ahead > 0 && !directAnnounced_) {
+        directAnnounced_ = true;
+        logLine("audio: the system tells %d ticks later what it has played (%d at best), so %d pieces go on their way",
+                state.newsDelay, state.shortestNewsDelay, state.ahead - static_cast<int>(state.raised));
+    }
+    if (state.raised > directRaised_) {
+        directRaised_ = state.raised;
+        logLine("audio: %u holes in the sound, %d pieces go on their way from now on", state.holes, state.ahead);
+    }
+
+    if (state.gaveUp != AudioFeed::GaveUp::No) {
+        logLine("audio: the direct way did not hold up: %s", describe(state.gaveUp));
+    } else {
+        // The check that watches SDL's way watches this one too. It knows nothing about
+        // pieces and ticks, only whether the sound that was asked for fills the time.
+        uint64_t framesBefore = 0;
+        double askedAt = 0.0;
+        if (!audio_.latestRequest(framesBefore, askedAt)) return;
+        const double now =
+            static_cast<double>(SDL_GetPerformanceCounter()) / static_cast<double>(SDL_GetPerformanceFrequency());
+        if (!audioHealth_.update(framesBefore, askedAt, now)) return;
+        logLine("audio: the direct way did not hold up: the system took %.0f%% of real time",
+                audioHealth_.latestShare() * 100.0);
+    }
+    logDirectAudio(state);
+    audio_.close();
+    if (!openBufferedAudio(std::max(platform::audioBufferFrames(), audioBufferKept_))) {
+        logLine("no audio device: %s", SDL_GetError());
+        toast("no audio device found", 4.0f);
+        return;
+    }
+    toast("the quick way to play sound did not hold up: using the steady one", 5.0f);
+}
+
 // Checks that the sound card gets its audio in time. When it does not, the
 // sound breaks up, and the card gets a buffer twice as large: a hit answers
 // a little later, but it sounds whole. settings.txt remembers the size, so
 // the next start does not have to find out again.
 void App::updateAudioHealth() {
     if (!audio_.isOpen() || !audioWatched_) return;
+    if (audio_.direct()) {
+        updateDirectAudio();
+        return;
+    }
     uint64_t framesBefore = 0;
     double askedAt = 0.0;
     if (!audio_.latestRequest(framesBefore, askedAt)) return;
@@ -367,7 +457,7 @@ void App::updateAudioHealth() {
         return;
     }
     logLine("audio: breaking up with %d frames per buffer (%.0f%% of real time), trying %d", frames, share, frames * 2);
-    if (!openAudio(frames * 2) && !openAudio(frames)) {
+    if (!openBufferedAudio(frames * 2) && !openBufferedAudio(frames)) {
         logLine("no audio device: %s", SDL_GetError());
         toast("no audio device found", 4.0f);
         return;
@@ -383,6 +473,7 @@ void App::saveSettingsFile() {
     Settings settings;
     settings.pet = ui.pet;
     settings.audioBuffer = audioBufferKept_;
+    settings.audioBuffered = audioBuffered_;
     const bool ok = makeDirectories(dataDir_.substr(0, dataDir_.size() - 1)) && saveSettings(settings, settingsPath_);
     if (!ok) logLine("could not save %s", settingsPath_.c_str());
 }

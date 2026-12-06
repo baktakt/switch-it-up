@@ -185,8 +185,12 @@ private:
     void restorePadSounds();
     void restoreCardSounds();
     void pollLibrary();
-    bool openAudio(int bufferFrames);
+    bool openAudio();
+    bool openBufferedAudio(int bufferFrames);
+    bool openDirectAudio();
     void updateAudioHealth();
+    void updateDirectAudio();
+    void logDirectAudio(const AudioOutput::DirectState& state);
     void saveSettingsFile();
 
     AppOptions options_;
@@ -251,9 +255,12 @@ private:
 
     // The sound card: does it get its audio in time, and what did it need so far?
     AudioHealth audioHealth_;
-    bool audioWatched_ = false;    // false for SDL's pretend sound cards, which keep no steady time
-    bool audioAtLargest_ = false;  // the largest buffer breaks up too, and the log has said so
-    int audioBufferKept_ = 0;      // the buffer size settings.txt holds for this device, 0 for the usual one
+    bool audioWatched_ = false;     // false for SDL's pretend sound cards, which keep no steady time
+    bool audioAtLargest_ = false;   // the largest buffer breaks up too, and the log has said so
+    int audioBufferKept_ = 0;       // the buffer size settings.txt holds for this device, 0 for the usual one
+    bool audioBuffered_ = false;    // settings.txt asks for SDL's buffers, also where sound can be fed directly
+    bool directAnnounced_ = false;  // the direct way: the log has said what it measured...
+    uint32_t directRaised_ = 0;     // ...and how many times it put a piece more on the way
 };
 
 }  // namespace siu

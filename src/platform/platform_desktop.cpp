@@ -12,7 +12,12 @@
 //   quit         escape
 #include "platform/platform.h"
 
+#include <chrono>
 #include <cstdlib>
+#include <cstring>
+#include <thread>
+
+#include "core/pretend_renderer.h"
 
 #if defined(__linux__)
 #include <fcntl.h>
@@ -20,7 +25,6 @@
 #include <unistd.h>
 #include <cerrno>
 #include <cstdio>
-#include <cstring>
 #endif
 
 namespace siu {
@@ -284,6 +288,110 @@ void setPlaybackActive(bool) {}
 int audioBufferFrames() { return 512; }
 
 void audioThreadStarted() {}  // SDL has already asked the system for an audio thread
+
+// ---------------------------------------------------------------------------
+// Sound without SDL in between: a pretence
+// ---------------------------------------------------------------------------
+//
+// A computer has no audio renderer like the console's, and SDL's way is all it
+// needs. But the code that feeds such a renderer, and the app's way back to
+// SDL when that does not hold up, can only be tried where there is one. So
+// SIU_DIRECT_AUDIO puts a model of the console's renderer in its place (see
+// core/pretend_renderer.h), ticking in real time. Nothing is heard: the model
+// throws the sound away.
+//
+//   SIU_DIRECT_AUDIO=pretend            the console as the model has it
+//   SIU_DIRECT_AUDIO=pretend:stale      its news is a tick older: a piece more on the way
+//   SIU_DIRECT_AUDIO=pretend:staler     two ticks older: too old to feed it this way
+//   SIU_DIRECT_AUDIO=pretend:deaf       it never plays a piece
+//   SIU_DIRECT_AUDIO=pretend:stops      it plays for three seconds and then no more
+//   SIU_DIRECT_AUDIO=pretend:swallows   it takes every piece at once and plays none
+//   SIU_DIRECT_AUDIO=pretend:hiccups    the feeding thread is held up for two ticks, twice a second
+//   SIU_DIRECT_AUDIO=pretend:stutters   the same for three ticks
+//   SIU_DIRECT_AUDIO=pretend:refuses    it cannot be set up
+
+namespace {
+
+struct Pretence {
+    using Clock = std::chrono::steady_clock;
+    static constexpr int kPieces = 8;
+    static constexpr int kTickMicroseconds = 5000;
+
+    bool open = false;
+    PretendRenderer renderer;
+    int holdUpTicks = 0;  // how long the thread is held up now and then
+    Clock::time_point start;
+    long long ticksDone = 0;  // ticks the renderer has done
+    long long waits = 0;
+    uint32_t handed = 0;  // pieces the renderer has been told about
+    int queued = 0;       // pieces queued since
+    int16_t piece[kDirectAudioPieceFrames * 2];
+
+    long long ticksGone() const {
+        return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count() / kTickMicroseconds;
+    }
+    int room() const { return kPieces - static_cast<int>(handed - renderer.news()) - queued; }
+};
+Pretence pretence;
+
+}  // namespace
+
+bool directAudioOpen(std::string& problem) {
+    problem.clear();
+    directAudioClose();
+    const char* wish = std::getenv("SIU_DIRECT_AUDIO");
+    if (!wish || std::strncmp(wish, "pretend", 7) != 0) return false;  // a computer: SDL's way it is
+    const std::string kind = wish[7] == ':' ? wish + 8 : "";
+    if (kind == "refuses") {
+        problem = "the pretend console said no";
+        return false;
+    }
+    using Fault = PretendRenderer::Fault;
+    pretence.renderer = PretendRenderer(kind == "stale"    ? 1
+                                        : kind == "staler" ? 2
+                                                           : 0,
+                                        kind == "deaf"       ? Fault::Deaf
+                                        : kind == "stops"    ? Fault::Stops
+                                        : kind == "swallows" ? Fault::Swallows
+                                                             : Fault::None);
+    pretence.holdUpTicks = kind == "hiccups" ? 2 : kind == "stutters" ? 3 : 0;
+    pretence.start = Pretence::Clock::now();
+    pretence.open = true;
+    return true;
+}
+
+void directAudioClose() { pretence = Pretence(); }
+
+bool directAudioWait(int) {
+    // A thread that comes back after the tick finds its wake-up waiting. One that is early sleeps until the tick.
+    if (pretence.ticksGone() <= pretence.ticksDone) {
+        std::this_thread::sleep_until(
+            pretence.start + std::chrono::microseconds((pretence.ticksDone + 1) * Pretence::kTickMicroseconds));
+    }
+    if (pretence.holdUpTicks > 0 && ++pretence.waits % 100 == 0) {
+        std::this_thread::sleep_for(std::chrono::microseconds(pretence.holdUpTicks * Pretence::kTickMicroseconds));
+    }
+    for (const long long gone = pretence.ticksGone(); pretence.ticksDone < gone; ++pretence.ticksDone) {
+        pretence.renderer.tick();
+    }
+    return true;
+}
+
+bool directAudioUpdate(uint32_t& played, int& room) {
+    pretence.renderer.handOver(pretence.queued);
+    pretence.handed += static_cast<uint32_t>(pretence.queued);
+    pretence.queued = 0;
+    played = pretence.renderer.news();
+    room = pretence.room();
+    return true;
+}
+
+int16_t* directAudioPiece() { return pretence.room() > 0 ? pretence.piece : nullptr; }
+
+bool directAudioQueue() {
+    ++pretence.queued;
+    return true;
+}
 
 const char* name() { return "desktop"; }
 
