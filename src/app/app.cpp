@@ -129,6 +129,14 @@ bool App::init(const AppOptions& options) {
         return false;
     }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");  // smooth edges when textures are scaled
+    const bool accelerated = platform::acceleratedDrawing();
+    if (!accelerated) {
+        logLine("the graphics card cannot be used for drawing on this computer, drawing in software");
+        // SDL must not go near the graphics driver at all. Left to itself it would still
+        // try the driver to put the finished picture into the window.
+        SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
+        SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
+    }
 
 #ifdef __SWITCH__
     window_ = SDL_CreateWindow("switch it up", 0, 0, static_cast<int>(theme::kScreenWidth),
@@ -142,10 +150,14 @@ bool App::init(const AppOptions& options) {
         logLine("SDL_CreateWindow failed: %s", SDL_GetError());
         return false;
     }
-    renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    if (accelerated) {
+        renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+        if (!renderer_) logLine("no accelerated renderer (%s), drawing in software", SDL_GetError());
+    }
     if (!renderer_) {
-        logLine("no accelerated renderer (%s), drawing in software", SDL_GetError());
-        renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_SOFTWARE);
+        // In a window the frames keep the pace of the screen. The tour draws as fast as it can.
+        const Uint32 pace = options_.headless ? 0 : SDL_RENDERER_PRESENTVSYNC;
+        renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_SOFTWARE | pace);
     }
     if (!renderer_) {
         logLine("SDL_CreateRenderer failed: %s", SDL_GetError());

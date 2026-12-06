@@ -67,6 +67,11 @@ round of testing on real consoles.
   hits of a full beat. It now looks 2 ms ahead and turns the volume down
   smoothly before a loud moment, holds it there for 20 ms and lets it come
   back gently. A loud note comes out as the same note, only quieter.
+- The desktop build stopped with `X Error of failed request: BadValue ...
+  GLX` on Linux computers whose graphics driver cannot start. The app now
+  finds that out before it draws and draws in software there.
+- `cmake` no longer prints a line that looks like an error when libcurl is
+  not installed. It says what is missing, what that means and how to get it.
 
 ### Changed
 

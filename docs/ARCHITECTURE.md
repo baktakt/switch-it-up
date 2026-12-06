@@ -365,6 +365,14 @@ is kept as `pad-sounds.txt.broken` and the pads keep their own sounds.
   runs it on every change and keeps the pictures, and the screenshots in the
   README come from it.
 
+## Desktop specifics
+
+- On Linux the app first lets a copy of itself try to draw with the graphics
+  card (`platform_desktop.cpp`). Where the graphics driver cannot start, SDL
+  gets no error back: the X library prints `X Error of failed request` and
+  ends the program. If the copy ends like that, the app draws in software
+  and keeps SDL away from the driver. That is slower, but everything works.
+
 ## Switch specifics
 
 - Buttons and touch are read straight from libnx (`padUpdate`,

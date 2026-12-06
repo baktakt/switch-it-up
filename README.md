@@ -152,7 +152,14 @@ ctest --preset desktop
 ```
 
 libcurl is what downloads from the sound library. Without it the desktop
-build still works and plays what is on the disk.
+build still works and plays what is on the disk; `cmake` then says that
+libcurl was not found, which is not an error.
+
+On Linux the app draws with the graphics card when it can. Where the
+graphics driver does not start (some virtual machines and remote desktops,
+or a driver that was updated without a restart), other programs stop with
+`X Error of failed request: BadValue ... GLX`. The app notices, says so in
+its first lines, and draws in software instead: slower, but all there.
 
 Linux is what CI builds and tests. macOS should work the same way but is not
 checked automatically. On Windows the simplest route is WSL with the Linux

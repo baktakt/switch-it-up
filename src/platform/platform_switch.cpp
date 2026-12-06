@@ -45,6 +45,8 @@ void shutdown() {
     socketExit();
 }
 
+bool acceleratedDrawing() { return true; }
+
 void handleEvent(const SDL_Event&) {}
 
 void readInput(RawInput& input) {

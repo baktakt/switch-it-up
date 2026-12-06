@@ -39,14 +39,20 @@ target_link_libraries(switch-it-up PRIVATE siu_core siu_options siu_fonts PkgCon
 # The sound browser downloads with libcurl. Without it the app still builds
 # and plays what is on the card.
 if(SIU_NETWORK)
-    pkg_check_modules(SIU_CURL IMPORTED_TARGET libcurl)
+    # QUIET: pkg-config's own line about a missing libcurl reads like an error, and it is not one.
+    pkg_check_modules(SIU_CURL QUIET IMPORTED_TARGET libcurl)
     if(SIU_CURL_FOUND)
+        message(STATUS "libcurl ${SIU_CURL_VERSION} found: the app can download from the sound library")
         target_compile_definitions(switch-it-up PRIVATE SIU_HAVE_CURL)
         target_link_libraries(switch-it-up PRIVATE PkgConfig::SIU_CURL)
     elseif(NINTENDO_SWITCH)
         message(FATAL_ERROR "libcurl not found: install switch-curl (dkp-pacman -S switch-curl) or pass -DSIU_NETWORK=OFF")
     else()
-        message(WARNING "libcurl not found: building without the online sound library")
+        message(STATUS "")
+        message(STATUS "libcurl was not found. That is fine: the app builds and plays, it only cannot")
+        message(STATUS "download from the sound library. To get the downloads, install libcurl and run")
+        message(STATUS "cmake again. On Debian and Ubuntu: sudo apt install libcurl4-openssl-dev")
+        message(STATUS "")
     endif()
 endif()
 set_target_properties(switch-it-up PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

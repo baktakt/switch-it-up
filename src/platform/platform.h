@@ -15,6 +15,10 @@ namespace platform {
 void init();
 void shutdown();
 
+// False when init() found that drawing with the graphics card does not work
+// on this machine. The app then draws in software and does not even try.
+bool acceleratedDrawing();
+
 // Desktop: follows keyboard, mouse and game controller events. Switch: unused.
 void handleEvent(const SDL_Event& event);
 

@@ -14,6 +14,15 @@
 
 #include <cstdlib>
 
+#if defined(__linux__)
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#endif
+
 namespace siu {
 namespace platform {
 namespace {
@@ -111,14 +120,60 @@ float axis(SDL_GameControllerAxis which) {
     return (value > -0.15f && value < 0.15f) ? 0.0f : value;
 }
 
+bool accelerated = true;
+
+#if defined(__linux__)
+// Finds out whether the graphics card can be used for drawing, by letting a
+// copy of this process try. Trying it here is not safe: where a graphics
+// driver cannot start (some remote desktops and virtual machines, a driver
+// that does not match the rest of the system), SDL gets no error back that
+// the app could act on. The X library prints "X Error of failed request ...
+// GLX" and ends the whole program. So the copy goes first, and how it ended
+// says whether the app can follow.
+bool tryAcceleratedDrawing() {
+    // Without a display (the tour in the automated checks) there is nothing to find out.
+    const char* video = std::getenv("SDL_VIDEODRIVER");
+    if (video && std::strcmp(video, "dummy") == 0) return true;
+    std::fflush(nullptr);  // or the copy would print what is still waiting here once more
+    const pid_t copy = fork();
+    if (copy < 0) return true;  // no copy to ask: go on as if it works
+    if (copy == 0) {
+        // The copy keeps its complaints off the terminal and gets five seconds.
+        const int quiet = open("/dev/null", O_WRONLY);
+        if (quiet >= 0) {
+            dup2(quiet, STDOUT_FILENO);
+            dup2(quiet, STDERR_FILENO);
+        }
+        alarm(5);
+        bool works = false;
+        if (SDL_Init(SDL_INIT_VIDEO) == 0) {
+            SDL_Window* window = SDL_CreateWindow("", 0, 0, 64, 64, SDL_WINDOW_HIDDEN);
+            works = window && SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED) != nullptr;
+        }
+        _exit(works ? 0 : 1);
+    }
+    int status = 0;
+    while (waitpid(copy, &status, 0) < 0) {
+        if (errno != EINTR) return true;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+#endif
+
 }  // namespace
 
 void init() {
+#if defined(__linux__)
+    // Before anything of SDL is started: the copy has to start it for itself.
+    accelerated = tryAcceleratedDrawing();
+#endif
     // A touch must not also arrive as a mouse click, and the other way around.
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
     SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
 }
+
+bool acceleratedDrawing() { return accelerated; }
 
 void shutdown() {
     if (controller) SDL_GameControllerClose(controller);
