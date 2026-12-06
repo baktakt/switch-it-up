@@ -14,7 +14,7 @@ On the console, touch `?` in the top bar to see this list in the app.
 | L / R | Previous / next bank (a to d) | Previous / next pattern (1 to 8) |
 | ZR | Hold to record your hits while the beat plays | Hold and hit a pad to erase that pad from the pattern |
 | Left stick click | Tap the tempo | Metronome on / off |
-| Right stick click | Open the [sound browser](#sound-browser) for the selected pad (not on the drift screen) | Next swing amount (50, 54, 58 ... 70 %, then back to 50) |
+| Right stick click | Open the [sound browser](#sound-browser) for the selected pad (not on the drift screen, and not while ZR is held) | Next swing amount (50, 54, 58 ... 70 %, then back to 50) |
 | + and - held together | Exit the app | |
 
 Good to know:

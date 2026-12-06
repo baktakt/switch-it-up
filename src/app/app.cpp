@@ -401,7 +401,11 @@ void App::handleButtons(double dt) {
         engine_.setSwing(static_cast<float>(next) / 100.0f);
         toast("swing " + std::to_string(next) + "%");
     }
-    if (input_.pressed(Button::StickR) && !ui.shift && ui.module != Module::Drift) openSoundBrowser(ui.selectedPad);
+    // The plain click opens the sound browser. Not with ZR held: that is the record button, and the browser
+    // stays shut while it is down.
+    if (input_.pressed(Button::StickR) && !ui.shift && !input_.held(Button::ZR) && ui.module != Module::Drift) {
+        openSoundBrowser(ui.selectedPad);
+    }
 }
 
 void App::handleTouches(double dt) {
