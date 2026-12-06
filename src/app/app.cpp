@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "app/mascot.h"
 #include "app/widgets.h"
 #include "core/files.h"
 #include "core/log.h"
@@ -20,6 +21,7 @@ namespace {
 constexpr double kMaxFrameTime = 0.05;
 constexpr double kSlowFrameTime = 0.025;  // a frame at 60 per second takes 0.0167
 constexpr double kExitHoldSeconds = 0.8;
+constexpr double kTakeGraceSeconds = 0.3;  // how long after a take its last hit may still reach the pattern
 constexpr size_t kSampleMemoryFull = 128u * 1024 * 1024;
 constexpr size_t kSampleMemoryLimited = 24u * 1024 * 1024;
 
@@ -36,7 +38,8 @@ App::App()
       sequencerScreen_(new SequencerScreen),
       driftScreen_(new DriftScreen),
       mixerScreen_(new MixerScreen),
-      helpOverlay_(new HelpOverlay) {}
+      helpOverlay_(new HelpOverlay),
+      petPicker_(new PetPicker) {}
 
 App::~App() {
     delete topBar_;
@@ -45,6 +48,7 @@ App::~App() {
     delete driftScreen_;
     delete mixerScreen_;
     delete helpOverlay_;
+    delete petPicker_;
 }
 
 const char* App::version() const { return SIU_VERSION; }
@@ -56,6 +60,7 @@ bool App::init(const AppOptions& options) {
     dataDir_ = options_.dataDir.empty() ? platform::dataDirectory() : options_.dataDir;
     if (!dataDir_.empty() && dataDir_.back() != '/') dataDir_ += '/';
     projectPath_ = dataDir_ + "project.siu";
+    settingsPath_ = dataDir_ + "settings.txt";
     const std::string samplesDir = dataDir_ + "samples";
     const bool haveFolders = makeDirectories(samplesDir);
 
@@ -134,6 +139,16 @@ bool App::init(const AppOptions& options) {
         loadDemoProject(engine_);
     }
     savedFingerprint_ = lastFingerprint_ = projectFingerprint();
+
+    // The mascot. Someone who has not picked one yet is asked right away.
+    Settings settings;
+    if (options_.headless) {
+        settings.pet = Pet::Dog;  // nobody is there to answer
+    } else if (loadSettings(settings, settingsPath_)) {
+        logLine("settings loaded, mascot: %s", settings.pet == Pet::Unset ? "not picked yet" : petName(settings.pet));
+    }
+    ui.pet = settings.pet;
+    if (ui.pet == Pet::Unset) openPetPicker();
 
     if (options_.headless) {
         // No sound card in this mode: frame() runs the engine by hand.
@@ -260,7 +275,7 @@ void App::update(double dt) {
     handleTouches(dt);
 
     const bool recording = ui.recordArmed && engine_.playing();
-    if (recording && !wasRecording_) rememberForUndo();
+    updateTakeUndo(recording, dt);
     wasRecording_ = recording;
     engine_.setRecording(ui.recordArmed);
 
@@ -282,6 +297,8 @@ void App::handleButtons(double dt) {
     } else {
         exitHold_ = 0.0;
     }
+
+    if (ui.petPickerOpen) return;  // the picker reads the buttons itself
 
     if (ui.helpOpen) {
         if (input_.pressed(Button::A | Button::B | Button::Plus | Button::Minus)) ui.helpOpen = false;
@@ -329,6 +346,8 @@ void App::handleButtons(double dt) {
             tapTempo();
         }
     }
+    // ZR and a click of the right stick: pick another mascot. ZL and the click is swing.
+    if (input_.pressed(Button::StickR) && input_.held(Button::ZR) && !ui.shift) openPetPicker();
     if (input_.pressed(Button::StickR) && ui.shift) {
         // Step through the useful swing amounts, then back to straight.
         const int percent = static_cast<int>(std::lround(engine_.swing() * 100.0f));
@@ -342,7 +361,9 @@ void App::handleTouches(double dt) {
     for (Touch& touch : input_.touches()) {
         if (!touch.began) continue;
         touch.zone = Zone::None;
-        if (ui.helpOpen) {
+        if (ui.petPickerOpen) {
+            petPicker_->claim(*this, touch);
+        } else if (ui.helpOpen) {
             helpOverlay_->claim(*this, touch);
         } else if (!topBar_->claim(*this, touch)) {
             if (ui.module == Module::Pads) {
@@ -358,7 +379,9 @@ void App::handleTouches(double dt) {
     }
 
     topBar_->update(*this, dt);
-    if (ui.helpOpen) {
+    if (ui.petPickerOpen) {
+        petPicker_->update(*this, dt);
+    } else if (ui.helpOpen) {
         helpOverlay_->update(*this, dt);
     } else if (ui.module == Module::Pads) {
         padsScreen_->update(*this, dt);
@@ -381,9 +404,12 @@ void App::updateAnimations(double dt) {
             visual.seenTriggers = triggers;
             visual.flash = 0.45f + 0.55f * engine_.padTriggerVelocity(pad);
 
-            // The mascot feels the beat: kicks squash it, hats make it blink, snares make it shout.
+            // The mascot feels the beat: every hit makes it nod, perk up its ears and wag.
+            // Hats make it blink, snares make it shout.
             const SoundTag tag = sounds_.pad(pad).tag;
-            if (tag == SoundTag::Kick) mascot.squash = 1.0f;
+            mascot.squash = 1.0f;
+            mascot.perk = 1.0f;
+            mascot.wag = 0.5f;
             if (tag == SoundTag::Hat) mascot.blink = 0.09f;
             if (tag == SoundTag::Snare || tag == SoundTag::Voice) mascot.mouth = 1.0f;
             const int column = (pad % kPadsPerBank) % 4;
@@ -395,6 +421,8 @@ void App::updateAnimations(double dt) {
     }
 
     mascot.squash = approach(mascot.squash, 0.0f, 10.0f, dt);
+    mascot.perk = approach(mascot.perk, 0.0f, 7.0f, dt);
+    mascot.wag = std::max(0.0f, mascot.wag - static_cast<float>(dt));
     mascot.mouth = approach(mascot.mouth, 0.0f, 8.0f, dt);
     mascot.lookX = approach(mascot.lookX, 0.0f, 1.2f, dt);
     mascot.lookY = approach(mascot.lookY, 0.0f, 1.2f, dt);
@@ -534,6 +562,30 @@ void App::toggleDrone() {
     }
 }
 
+void App::openPetPicker() {
+    ui.petPickerOpen = true;
+    ui.petPickerAge = 0.0f;
+    ui.helpOpen = false;
+    ui.petCursor = ui.pet == Pet::Cat ? 1 : (ui.pet == Pet::Boombox ? 2 : 0);
+}
+
+void App::choosePet(Pet pet) {
+    ui.petPickerOpen = false;
+    if (pet == Pet::Unset) return;
+    ui.pet = pet;
+    ui.mascot.squash = 1.0f;  // a little hello
+    ui.mascot.mouth = 1.0f;
+    ui.mascot.perk = 1.0f;
+    ui.mascot.wag = 1.2f;
+    toast(pet == Pet::Dog ? "woof!" : (pet == Pet::Cat ? "meow!" : "bzzt!"), 1.6f);
+
+    if (options_.headless) return;
+    Settings settings;
+    settings.pet = pet;
+    const bool ok = makeDirectories(dataDir_.substr(0, dataDir_.size() - 1)) && saveSettings(settings, settingsPath_);
+    if (!ok) logLine("could not save %s", settingsPath_.c_str());
+}
+
 void App::tapTempo() {
     const double now = ui.time;
     if (!taps_.empty() && now - taps_.back() > 2.0) taps_.clear();  // a pause starts a new count
@@ -557,14 +609,46 @@ void App::saveProject(bool announce) {
     if (announce) toast(ok ? "saved" : "could not save to the sd card", ok ? 1.4f : 3.5f);
 }
 
-void App::rememberForUndo() {
-    undo_.valid = true;
-    undo_.pattern = engine_.currentPattern();
+void App::capturePattern(Snapshot& snapshot) const {
+    snapshot.valid = true;
+    snapshot.pattern = engine_.currentPattern();
     for (int pad = 0; pad < kNumPads; ++pad) {
         for (int index = 0; index < kNumSteps; ++index) {
-            undo_.steps[static_cast<size_t>(pad * kNumSteps + index)] = engine_.step(undo_.pattern, pad, index);
+            snapshot.steps[static_cast<size_t>(pad * kNumSteps + index)] = engine_.step(snapshot.pattern, pad, index);
         }
     }
+}
+
+bool App::patternChangedSince(const Snapshot& snapshot) const {
+    for (int pad = 0; pad < kNumPads; ++pad) {
+        for (int index = 0; index < kNumSteps; ++index) {
+            const Step& kept = snapshot.steps[static_cast<size_t>(pad * kNumSteps + index)];
+            const Step now = engine_.step(snapshot.pattern, pad, index);
+            if (now.velocity != kept.velocity || now.pitch != kept.pitch) return true;
+        }
+    }
+    return false;
+}
+
+void App::rememberForUndo() { capturePattern(undo_); }
+
+// A recording take can be taken back with undo. The picture of the pattern is
+// made when the take starts, but it only becomes the undo step once the take
+// has changed the pattern. Arming record without playing a note, as ZR does
+// on the way to the mascot picker, leaves alone what undo held before.
+void App::updateTakeUndo(bool recording, double dt) {
+    if (recording && !wasRecording_) capturePattern(takeStart_);
+    if (!takeStart_.valid) return;
+
+    if (patternChangedSince(takeStart_)) {
+        undo_ = takeStart_;
+        takeStart_.valid = false;
+        return;
+    }
+    // A hit reaches the pattern a moment after it was played, on the audio
+    // thread: keep looking for a little while after the take has stopped.
+    sinceTake_ = recording ? 0.0 : sinceTake_ + dt;
+    if (sinceTake_ > kTakeGraceSeconds) takeStart_.valid = false;
 }
 
 void App::undo() {
@@ -612,6 +696,7 @@ void App::draw() {
     }
     drawToast();
     if (ui.helpOpen) helpOverlay_->draw(*this);
+    if (ui.petPickerOpen) petPicker_->draw(*this);
 }
 
 void App::drawToast() {
@@ -698,7 +783,7 @@ void App::runTour() {
     advance(120, idle);
     shot("07-sequencer-bank-b");
 
-    press(Button::Minus);  // back to the pads
+    setModule(Module::Pads);  // back to the pads, however many screens there are
     advance(10, idle);
     press(Button::StickL, Button::ZL);  // metronome on: shows a toast
     advance(20, idle);
@@ -764,6 +849,36 @@ void App::runTour() {
     ui.helpOpen = true;
     advance(30, idle);
     shot("16-mixer-help");
+
+    // The mascots: the question of the first start, then the cat and the boombox at work.
+    // This part starts from a quiet pads screen, whatever the tour did before.
+    ui.helpOpen = false;
+    if (engine_.playing()) press(Button::Plus);
+    engine_.drift().setOn(false);
+    ui.recordLatch = false;
+    setModule(Module::Pads);
+    ui.pet = Pet::Unset;
+    openPetPicker();
+    advance(50, idle);
+    shot("17-mascot-picker");
+    press(Button::Right);
+    press(Button::A);  // cat person
+    press(Button::Plus);
+    advance(64, idle);
+    advance(4, touchAt(snare.centerX(), snare.centerY()));
+    shot("18-mascot-cat");
+    press(Button::Plus);
+
+    press(Button::StickR, Button::ZR);  // the way back to the question
+    press(Button::Right);
+    press(Button::A);  // neither: the boombox
+    ui.recordLatch = true;
+    press(Button::Plus);
+    advance(76, idle);
+    advance(3, touchAt(kick.centerX(), kick.centerY()));
+    shot("19-mascot-boombox-recording");
+    press(Button::Plus);
+    ui.recordLatch = false;
     running_ = false;
 }
 

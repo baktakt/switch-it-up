@@ -14,6 +14,7 @@
 #include "app/sound_bank.h"
 #include "app/theme.h"
 #include "core/engine.h"
+#include "core/settings.h"
 
 namespace siu {
 
@@ -32,6 +33,7 @@ enum : int {
     Bank,
     Help,
     Mascot,
+    PetCard,  // index: the card in the mascot picker
     Pad,
     StepCell,
     TrackLabel,
@@ -69,6 +71,8 @@ struct MascotState {
     float mouth = 0.0f;
     float lookX = 0.0f, lookY = 0.0f;
     float nextBlink = 3.0f;
+    float perk = 0.0f;  // 1 right after a hit: ears up
+    float wag = 0.0f;   // seconds of wagging left after a hit while the beat is stopped
 };
 
 struct UiState {
@@ -86,6 +90,10 @@ struct UiState {
     double time = 0.0;  // seconds since the app started
     std::array<PadVisual, kNumPads> pads;
     MascotState mascot;
+    Pet pet = Pet::Unset;        // which mascot sits in the corner
+    bool petPickerOpen = false;  // the panel that asks: dog person or cat person?
+    int petCursor = 0;           // the card the cursor is on
+    float petPickerAge = 0.0f;   // seconds since the panel opened
     std::string toastText;
     float toastTime = 0.0f;
 };
@@ -96,6 +104,7 @@ class SequencerScreen;
 class DriftScreen;
 class MixerScreen;
 class HelpOverlay;
+class PetPicker;
 
 class App {
 public:
@@ -120,6 +129,8 @@ public:
     void toggleRecordLatch();
     void toggleMetronome();
     void toggleDrone();
+    void openPetPicker();
+    void choosePet(Pet pet);  // closes the picker and remembers the answer
     void tapTempo();
     void saveProject(bool announce);
     void rememberForUndo();  // call before an edit that is hard to take back by hand
@@ -146,6 +157,7 @@ private:
     void handleTouches(double dt);
     void updateAnimations(double dt);
     void updateAutosave(double dt);
+    void updateTakeUndo(bool recording, double dt);
     void draw();
     void drawToast();
     void runTour();
@@ -166,19 +178,28 @@ private:
     DriftScreen* driftScreen_ = nullptr;
     MixerScreen* mixerScreen_ = nullptr;
     HelpOverlay* helpOverlay_ = nullptr;
+    PetPicker* petPicker_ = nullptr;
 
     bool running_ = false;
     bool ready_ = false;  // init() finished: there is a project worth saving on the way out
     bool ttfReady_ = false;
     std::string dataDir_;
     std::string projectPath_;
+    std::string settingsPath_;
 
     // Undo: one step back for the pattern that was changed last.
     struct Snapshot {
         bool valid = false;
         int pattern = 0;
         std::array<Step, kNumPads * kNumSteps> steps;
-    } undo_;
+    };
+    void capturePattern(Snapshot& snapshot) const;
+    bool patternChangedSince(const Snapshot& snapshot) const;
+    Snapshot undo_;
+    // The pattern as it was when the running take began. It becomes the undo
+    // step once the take has changed the pattern, see updateTakeUndo().
+    Snapshot takeStart_;
+    double sinceTake_ = 0.0;  // seconds since that take stopped
 
     std::vector<double> taps_;  // times of recent tap tempo presses
     double exitHold_ = 0.0;     // how long plus and minus have been held together

@@ -13,6 +13,7 @@ On the console, touch `?` in the top bar to see this list in the app.
 | - | Next screen: pads, sequencer, drift, mixer | Undo |
 | L / R | Previous / next bank (a to d) | Previous / next pattern (1 to 8) |
 | ZR | Hold to record your hits while the beat plays | Hold and hit a pad to erase that pad from the pattern |
+| ZR and right stick click | Pick your mascot: dog, cat or neither | |
 | Left stick click | Tap the tempo | Metronome on / off |
 | Right stick click | | Next swing amount (50, 54, 58 ... 70 %, then back to 50) |
 | + and - held together | Exit the app | |
@@ -35,7 +36,37 @@ Good to know:
 | Dot | Arm recording. Stays armed until you touch it again, so both hands are free |
 | Arrows next to bpm, swing, pattern, bank | One step down or up. Hold the bpm or swing arrows to keep counting |
 | `?` | Help, and the way out of the app |
-| The mascot | Poke it |
+| The mascot | Poke it. Keep your finger on it to pick another one |
+
+## The mascot
+
+The first time the app starts it asks whether you are a dog person or a cat
+person. Dog people get a black Griffon Belge, cat people a Siamese, and
+everybody else a little boombox in the colour of the screen. Your pick sits in
+the top right corner and is remembered for the next start.
+
+To change it, hold ZR and click the right stick, or keep a finger on the
+mascot. ZR is also the record button, but nothing is recorded as long as you
+play no pad, and undo keeps what it had.
+
+| Input | Action |
+| --- | --- |
+| D-pad left / right | Move between the three cards |
+| A | Take the card under the cursor |
+| B or right stick click | Close without changing anything |
+| Touch a card | Take it |
+| Touch beside the panel | Close without changing anything |
+
+The first time there is nothing to go back to, so the panel stays until you
+pick one.
+
+What the mascot does:
+
+| When | Dog and cat | Boombox |
+| --- | --- | --- |
+| A pad plays | Nods, perks up its ears and wags. Blinks on hats, opens its mouth on snares and voices, looks towards the pad | Speakers thump, the handle jumps, the antenna wags |
+| The beat plays | Nods on every beat and wags its tail once per beat | Thumps on every beat, the tape reels turn, the antenna swings |
+| Recording | Puts on red headphones and wags twice as fast | The tape window goes dark with red reels, a lamp blinks, everything turns twice as fast |
 
 ## Pads screen
 

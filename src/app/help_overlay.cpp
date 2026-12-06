@@ -29,6 +29,7 @@ const Line kEverywhere[] = {
     {"zl + right stick click", "more swing"},
     {"zl + plus", "save"},
     {"zl + minus", "undo"},
+    {"zr + right stick click", "pick your mascot"},
 };
 
 const Line kPads[] = {
