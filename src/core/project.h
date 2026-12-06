@@ -1,4 +1,5 @@
-// Saving and loading a project: tempo, swing and all pattern data.
+// Saving and loading a project: tempo, swing, all pattern data and the
+// settings of the ambient machine.
 //
 // The file is plain text so it can be read, diffed and fixed by hand:
 //
@@ -6,6 +7,7 @@
 //     tempo 96
 //     swing 0.56
 //     pattern 1
+//     drift key 9           <- settings of the ambient machine, one per line
 //     step 1 1 1 120 0      <- pattern, pad, step, velocity, pitch (all counted from 1)
 #pragma once
 

@@ -25,12 +25,16 @@ instrument.
   grid. Hold ZL and ZR and hit a pad to erase it.
 - **Your own samples.** Drop WAV files in a folder on the SD card and they
   show up on banks c and d.
+- **Drift, the ambient machine.** Pick a key and a scale and start a drone
+  that breathes and slowly changes, while fireflies wander over a night pond
+  and ring soft bells in the same scale. Touch the pond to play notes on top,
+  then go back to the pads: the drone keeps playing under your beat.
 - **The small things.** Tap tempo, metronome, undo, autosave, and a mascot
   that squashes on the kick and blinks on the hats.
 
-| Sequencer | Recording | Help |
+| Sequencer | Drift | Recording |
 | --- | --- | --- |
-| ![Step sequencer](docs/images/sequencer.png) | ![Recording a kick](docs/images/recording.png) | ![The help panel](docs/images/help.png) |
+| ![Step sequencer](docs/images/sequencer.png) | ![The drift screen with a drone in a minor](docs/images/drift.png) | ![Recording a kick](docs/images/recording.png) |
 
 What comes next is in the [roadmap](docs/ROADMAP.md): perform effects, a
 pattern chain with WAV export, a sample chopper, and playing the pads by
@@ -64,11 +68,13 @@ test on hardware and help when something goes wrong.
 | Left stick click | Tap the tempo | Metronome |
 | Right stick click | | Step through swing amounts |
 | + | Play / stop | Save |
-| - | Pads / sequencer | Undo |
+| - | Pads, sequencer, drift | Undo |
 | + and - held together | Exit | |
 
 In the sequencer the D-pad moves the cursor, A turns a step on or off, X and Y
-make it louder or softer. Everything is listed in [docs/CONTROLS.md](docs/CONTROLS.md),
+make it louder or softer. In drift, A starts and stops the drone, the D-pad
+picks a control and X and Y turn it up or down; with ZL held the D-pad and
+face buttons play the first eight notes of the scale. Everything is listed in [docs/CONTROLS.md](docs/CONTROLS.md),
 including the keyboard layout of the desktop build. On the console, touch the
 `?` in the top bar for the same list.
 
@@ -131,7 +137,7 @@ src/core      audio engine, sequencer, kits, WAV and project files (no SDL, no l
 src/app       screens, widgets, drawing, input handling
 src/platform  the two places that know the hardware: Switch and desktop
 tests         unit tests for the core and the input handling
-tools         offline renderer for the kits, icon generator
+tools         offline renderer for the kits, the demo and drift, icon generator
 docs          guides, roadmap, architecture
 ```
 

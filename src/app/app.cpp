@@ -34,12 +34,14 @@ App::App()
     : topBar_(new TopBar),
       padsScreen_(new PadsScreen),
       sequencerScreen_(new SequencerScreen),
+      driftScreen_(new DriftScreen),
       helpOverlay_(new HelpOverlay) {}
 
 App::~App() {
     delete topBar_;
     delete padsScreen_;
     delete sequencerScreen_;
+    delete driftScreen_;
     delete helpOverlay_;
 }
 
@@ -295,7 +297,11 @@ void App::handleButtons(double dt) {
         if (ui.shift) {
             undo();
         } else {
-            setModule(ui.module == Module::Pads ? Module::Sequencer : Module::Pads);
+            // Round the three screens: pads, sequencer, drift.
+            const Module next = ui.module == Module::Pads
+                                    ? Module::Sequencer
+                                    : (ui.module == Module::Sequencer ? Module::Drift : Module::Pads);
+            setModule(next);
         }
     }
     if (input_.pressed(Button::L)) {
@@ -337,8 +343,10 @@ void App::handleTouches(double dt) {
         } else if (!topBar_->claim(*this, touch)) {
             if (ui.module == Module::Pads) {
                 padsScreen_->claim(*this, touch);
-            } else {
+            } else if (ui.module == Module::Sequencer) {
                 sequencerScreen_->claim(*this, touch);
+            } else {
+                driftScreen_->claim(*this, touch);
             }
         }
     }
@@ -348,8 +356,10 @@ void App::handleTouches(double dt) {
         helpOverlay_->update(*this, dt);
     } else if (ui.module == Module::Pads) {
         padsScreen_->update(*this, dt);
-    } else {
+    } else if (ui.module == Module::Sequencer) {
         sequencerScreen_->update(*this, dt);
+    } else {
+        driftScreen_->update(*this, dt);
     }
 }
 
@@ -410,6 +420,11 @@ uint32_t App::projectFingerprint() const {
     add(static_cast<uint32_t>(std::lround(engine_.tempo() * 10.0f)));
     add(static_cast<uint32_t>(std::lround(engine_.swing() * 100.0f)));
     add(static_cast<uint32_t>(shownPattern()));
+    const Drift& drift = engine_.drift();
+    const int driftSettings[] = {drift.on() ? 1 : 0, drift.key(),     drift.scale(),  drift.octave(),
+                                 drift.level(),      drift.tone(),    drift.motion(), drift.fireflies(),
+                                 drift.wander(),     drift.sparkle(), drift.haze()};
+    for (int value : driftSettings) add(static_cast<uint32_t>(value + 16));
     return hash;
 }
 
@@ -498,6 +513,17 @@ void App::toggleMetronome() {
     toast(engine_.metronome() ? "metronome on" : "metronome off", 1.4f);
 }
 
+void App::toggleDrone() {
+    Drift& drift = engine_.drift();
+    drift.setOn(!drift.on());
+    if (ui.module != Module::Drift) {
+        toast(drift.on()
+                  ? std::string("drone on: ") + drift::keyName(drift.key()) + " " + drift::scale(drift.scale()).name
+                  : "drone off",
+              1.6f);
+    }
+}
+
 void App::tapTempo() {
     const double now = ui.time;
     if (!taps_.empty() && now - taps_.back() > 2.0) taps_.clear();  // a pause starts a new count
@@ -567,8 +593,10 @@ void App::draw() {
     topBar_->draw(*this);
     if (ui.module == Module::Pads) {
         padsScreen_->draw(*this);
-    } else {
+    } else if (ui.module == Module::Sequencer) {
         sequencerScreen_->draw(*this);
+    } else {
+        driftScreen_->draw(*this);
     }
     drawToast();
     if (ui.helpOpen) helpOverlay_->draw(*this);
@@ -682,6 +710,30 @@ void App::runTour() {
     const Rect kick = PadsScreen::padRect(0);
     advance(3, touchAt(kick.centerX() + 60.0f, kick.centerY()));
     shot("11-pads-recording");
+    press(Button::Plus);  // stop
+    ui.recordLatch = false;
+
+    // The ambient machine: a drone in a minor, fireflies, and a finger on the pond.
+    setModule(Module::Drift);
+    engine_.drift().setKey(9);
+    engine_.drift().setScale(1);
+    engine_.drift().setFireflies(5);
+    press(Button::A);  // drone on
+    advance(600, idle);
+    shot("12-drift");
+
+    const Rect pond = DriftScreen::pondRect();
+    advance(1, touchAt(pond.x + 300.0f, pond.y + 200.0f));
+    for (int i = 0; i < 16; ++i) advance(1, touchAt(pond.x + 300.0f + 4.0f * i, pond.y + 200.0f + 12.0f * i));
+    press(Button::Down);
+    press(Button::Down);
+    press(Button::X);
+    advance(4, touchAt(pond.x + 364.0f, pond.y + 392.0f));
+    shot("13-drift-playing");
+
+    ui.helpOpen = true;
+    advance(30, idle);
+    shot("14-drift-help");
     running_ = false;
 }
 

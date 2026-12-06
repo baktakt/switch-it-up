@@ -38,6 +38,10 @@ enum : int {
     PageSwitch,
     HelpClose,
     HelpExit,
+    TabDrift,
+    DriftPond,
+    DriftPower,
+    DriftControl,
 };
 }  // namespace Zone
 
@@ -69,6 +73,7 @@ struct UiState {
     int bank = 0;
     int selectedPad = 0;  // 0..kNumPads-1: the track the cursor is on, the pad the step strip shows
     int cursorStep = 0;
+    int driftCursor = 0;       // the selected control on the drift screen
     bool shift = false;        // ZL is held
     bool erasing = false;      // ZL and ZR are held: hits clear a pad instead of playing it
     bool recordLatch = false;  // record armed from the touch screen
@@ -84,6 +89,7 @@ struct UiState {
 class TopBar;
 class PadsScreen;
 class SequencerScreen;
+class DriftScreen;
 class HelpOverlay;
 
 class App {
@@ -108,6 +114,7 @@ public:
     void togglePlay();
     void toggleRecordLatch();
     void toggleMetronome();
+    void toggleDrone();
     void tapTempo();
     void saveProject(bool announce);
     void rememberForUndo();  // call before an edit that is hard to take back by hand
@@ -151,6 +158,7 @@ private:
     TopBar* topBar_ = nullptr;
     PadsScreen* padsScreen_ = nullptr;
     SequencerScreen* sequencerScreen_ = nullptr;
+    DriftScreen* driftScreen_ = nullptr;
     HelpOverlay* helpOverlay_ = nullptr;
 
     bool running_ = false;

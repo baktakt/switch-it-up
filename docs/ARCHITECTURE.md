@@ -90,6 +90,42 @@ Each voice reads its sample with linear interpolation, so pitch is just a
 playback rate. The sum of all voices goes through a limiter that reacts at
 once and recovers over roughly 140 ms.
 
+## Drift, the ambient machine
+
+`core/drift.h` is a small synthesiser that the engine owns and mixes in at
+the end of every block, before the limiter. It follows the same rules as the
+rest of the audio thread: settings are atomics, notes played by hand travel
+through their own lock-free queue, and what the screen draws (where the
+fireflies are, which notes just rang, how far the drone has faded in) is
+published as atomics.
+
+- **Drone.** Four voices hold the root, the fifth, the octave and the third
+  (or whatever the scale has there) of the chosen key and scale. Each voice
+  is two slightly detuned band-limited saws, and the root adds a sine below,
+  through a state variable low-pass. Every voice has its own slow LFO, which
+  moves its brightness, volume and detune, so the chord never repeats
+  exactly. A change of key glides over about a second.
+- **Fireflies.** Up to six points that wander over the pond with a random
+  push and soft walls. Each one glows on its own slow cycle and then rings
+  the rung of the ladder it floats over. The simulation runs on the audio
+  thread, once per chunk of 128 frames, so it costs nothing on the UI thread
+  and is the same on every run.
+- **Bells.** Ten voices of two-operator FM with a sine table, used by the
+  fireflies and by notes played by hand.
+- **Haze.** A reverb made of three all-pass filters and four delay lines that
+  feed each other through a Hadamard matrix, damped so the tail darkens. The
+  delay lines are allocated once, when the engine is created.
+
+The ladder is two octaves of the scale plus the top root, starting an octave
+above the drone. `drift::rungNote` turns a rung into a MIDI note and is what
+the tests check against the scales.
+
+When the drone is off, no bell rings and the haze has had twelve seconds to
+die away, `Drift::render` returns at once. Rendering drift with drums on top
+takes about 0.3 % of real time on a desktop computer
+(`siu-render --drift drift.wav` prints the figure). The Switch is several
+times slower and has not been measured yet.
+
 ## Built-in kits
 
 `core/kits.cpp` builds both kits from scratch when the app starts: sine
@@ -101,8 +137,9 @@ Building the kits takes about 50 ms on a desktop computer. The Switch is
 several times slower, and the time has not been measured on hardware yet.
 
 `siu-render --kits <dir>` writes every sound to a WAV file so you can listen
-to a change without starting the app, and `siu-render --demo <file.wav>`
-renders the demo beat.
+to a change without starting the app, `siu-render --demo <file.wav>`
+renders the demo beat and `siu-render --drift <file.wav>` renders the ambient
+machine with a key change and the demo beat on top.
 
 ## Drawing
 
@@ -153,8 +190,8 @@ screens:
 
 ## Files
 
-**Projects** are plain text (`core/project.h`), one line per step, so they can
-be read, compared and repaired by hand. Saving writes a temporary file first
+**Projects** are plain text (`core/project.h`), one line per step and one per
+drift setting, so they can be read, compared and repaired by hand. Saving writes a temporary file first
 and replaces the old file only when the new one is complete, so a full card
 never leaves half a project behind. If the app is cut off between those two
 steps, the next start finishes the job.

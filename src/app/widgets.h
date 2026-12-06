@@ -41,6 +41,23 @@ private:
     void toggleStep(App& app, int pad, int column);
 };
 
+// The ambient machine: a night pond where fireflies ring the notes of a
+// scale over a drone, and the controls that shape it.
+class DriftScreen {
+public:
+    bool claim(App& app, Touch& touch);
+    void update(App& app, double dt);
+    void draw(App& app);
+
+    static Rect pondRect();
+    static Rect powerRect();
+    static Rect controlRect(int control);  // 1..kDriftControls-1, 0 is the power chip
+
+private:
+    float rungFlash_[drift::kMaxRungs] = {};
+    uint32_t seenRungs_[drift::kMaxRungs] = {};
+};
+
 // The panel that lists the controls.
 class HelpOverlay {
 public:

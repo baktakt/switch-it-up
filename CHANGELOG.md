@@ -26,3 +26,8 @@ round of testing on real consoles.
   smoothly it drew, for bug reports from real consoles.
 - Desktop build for development, unit tests, a scripted screenshot tour and
   CI that builds the `.nro`.
+- Drift, an ambient machine on its own screen: a drone in a chosen key and
+  scale that keeps playing under the pads and the sequencer, fireflies that
+  ring notes of the scale, a reverb called haze, and a pond to play notes on
+  by touch or with ZL and the buttons. Its settings are saved with the
+  project. `siu-render --drift` renders it to a WAV file.

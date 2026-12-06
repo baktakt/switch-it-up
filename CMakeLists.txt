@@ -32,6 +32,7 @@ endif()
 # Core: engine, sequencer, kits and file formats. No platform dependencies.
 # ---------------------------------------------------------------------------
 add_library(siu_core STATIC
+    src/core/drift.cpp
     src/core/engine.cpp
     src/core/files.cpp
     src/core/kits.cpp

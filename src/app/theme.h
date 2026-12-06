@@ -12,7 +12,7 @@
 
 namespace siu {
 
-enum class Module { Pads, Sequencer };
+enum class Module { Pads, Sequencer, Drift };
 
 namespace theme {
 
@@ -36,7 +36,14 @@ constexpr Color kMint = rgb(0x2FCF9A);
 constexpr Color kViolet = rgb(0x8B5CF6);
 constexpr Color kPink = rgb(0xFF7EB6);
 
-constexpr Color moduleColor(Module module) { return module == Module::Pads ? kTomato : kSky; }
+constexpr Color moduleColor(Module module) {
+    return module == Module::Pads ? kTomato : (module == Module::Sequencer ? kSky : kPink);
+}
+
+// The night pond of the drift screen
+constexpr Color kNight = rgb(0x24223A);
+constexpr Color kNightLine = rgb(0x3A3756);
+constexpr Color kFirefly = rgb(0xFFE27A);
 
 constexpr Color tagColor(SoundTag tag) {
     switch (tag) {

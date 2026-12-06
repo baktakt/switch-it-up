@@ -10,7 +10,7 @@ On the console, touch `?` in the top bar to see this list in the app.
 | Input | Action | With ZL held |
 | --- | --- | --- |
 | + | Play / stop | Save the project |
-| - | Switch between pads and sequencer | Undo |
+| - | Next screen: pads, sequencer, drift | Undo |
 | L / R | Previous / next bank (a to d) | Previous / next pattern (1 to 8) |
 | ZR | Hold to record your hits while the beat plays | Hold and hit a pad to erase that pad from the pattern |
 | Left stick click | Tap the tempo | Metronome on / off |
@@ -30,7 +30,7 @@ Good to know:
 
 | Touch | Action |
 | --- | --- |
-| `pads`, `seq` | Switch screen |
+| `pads`, `seq`, `drift` | Switch screen. A dot on `drift` means the drone is playing |
 | Triangle or square | Play / stop |
 | Dot | Arm recording. Stays armed until you touch it again, so both hands are free |
 | Arrows next to bpm, swing, pattern, bank | One step down or up. Hold the bpm or swing arrows to keep counting |
@@ -72,6 +72,44 @@ Each row is a pad, each column one of the sixteen steps.
 The height of the fill in a step shows its level. A small number on a step is
 its pitch in semitones.
 
+## Drift screen
+
+Drift is the ambient machine: a drone in the key and scale you pick, and
+fireflies that ring notes of the same scale. On the left is the pond, a
+ladder of the scale's notes over two octaves with the root at the bottom, in
+the middle and at the top. The drone keeps playing when you switch to the
+pads or the sequencer.
+
+| Input | Action | With ZL held |
+| --- | --- | --- |
+| A | Drone on / off. It fades in and out over a few seconds | Play note 8 |
+| D-pad | Pick a control | Down, left, up, right: notes 1 to 4 of the scale |
+| X / Y | Turn the picked control up / down | X: note 7. Y: note 6 |
+| B | Ring the root note | Note 5 |
+
+| Touch | Action |
+| --- | --- |
+| Tap the pond | Ring the note of the line under your finger. Left and right set the pan |
+| Slide up or down the pond | Strum through the notes you cross |
+| The `drone` chip | Drone on / off |
+| Arrows of a control | One step down or up. Hold to keep going |
+
+| Control | What it does |
+| --- | --- |
+| key | The root note, c to b |
+| scale | major, minor, dorian, lydian, mixolydian, phrygian, penta major, penta minor |
+| octave | Moves the drone and the notes down or up by an octave |
+| drone level | Volume of the drone. The notes and fireflies are not affected |
+| tone | How bright the drone is |
+| motion | How much the drone breathes, drifts in tune and moves in brightness |
+| fireflies | How many fireflies fly, 0 to 6. They only fly while the drone is on |
+| wander | How fast the fireflies move and how often they glow |
+| sparkle | Volume of the fireflies' bells |
+| haze | The reverb on everything drift plays: more haze, a longer, softer tail |
+
+A firefly rings the line it floats over when it glows. A change of key or
+scale makes the drone glide to the new chord instead of jumping.
+
 ## Desktop build
 
 The desktop build is for development. The keyboard stands in for the buttons
@@ -80,7 +118,7 @@ the same positions as on a Switch.
 
 | Keys | Stands in for |
 | --- | --- |
-| `Z X C V`, `A S D F`, `Q W E R`, `1 2 3 4` | Pads 1 to 16, bottom row first |
+| `Z X C V`, `A S D F`, `Q W E R`, `1 2 3 4` | Pads 1 to 16, bottom row first. On the drift screen, the notes of the pond from the bottom up |
 | Arrow keys | D-pad |
 | `L K I J` | A, B, X, Y |
 | `U` / `O` | L / R |

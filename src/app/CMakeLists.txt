@@ -18,6 +18,7 @@ add_executable(switch-it-up
     app.cpp
     audio_output.cpp
     canvas.cpp
+    drift_screen.cpp
     help_overlay.cpp
     input.cpp
     main.cpp

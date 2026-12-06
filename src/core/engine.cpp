@@ -214,6 +214,7 @@ void Engine::render(float* out, int frames) {
         done += count;
     }
 
+    drift_.render(out, frames);
     applyMaster(out, frames);
 
     int active = 0;

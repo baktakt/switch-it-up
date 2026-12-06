@@ -2,8 +2,11 @@
 //
 //   siu-render --kits <directory>         write every built-in sound as its own file
 //   siu-render --demo <file.wav> [bars]   render the demo beat (default 4 bars per pattern)
+//   siu-render --drift <file.wav> [secs]  render the ambient machine: a drone, fireflies, a key
+//                                         change and then the demo beat on top (default 40 s)
 //
 // Handy for sound design and for checking the engine on a machine without speakers.
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -79,6 +82,58 @@ int renderDemo(const std::string& path, int barsPerPattern) {
     return 0;
 }
 
+int renderDrift(const std::string& path, int seconds) {
+    const siu::Kit blob = siu::buildBlobKit();
+    const siu::Kit bolt = siu::buildBoltKit();
+    siu::Engine engine;
+    siu::assignKit(engine, 0, blob);
+    siu::assignKit(engine, 1, bolt);
+    siu::loadDemoProject(engine);
+
+    siu::Drift& drift = engine.drift();
+    drift.setKey(9);    // a
+    drift.setScale(1);  // minor
+    drift.setFireflies(4);
+    drift.setOn(true);
+
+    const int block = 512;
+    std::vector<float> audio;
+    std::vector<float> buffer(block * 2);
+    double renderSeconds = 0.0;
+    auto renderFrames = [&](int frames) {
+        while (frames > 0) {
+            const int count = frames < block ? frames : block;
+            const auto start = std::chrono::steady_clock::now();
+            engine.render(buffer.data(), count);
+            renderSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+            audio.insert(audio.end(), buffer.begin(), buffer.begin() + count * 2);
+            frames -= count;
+        }
+    };
+
+    const int quarter = seconds * siu::kSampleRate / 4;
+    renderFrames(quarter);
+    drift.setKey(5);  // f: the drone glides there
+    drift.setScale(3);
+    renderFrames(quarter);
+    drift.setKey(9);
+    drift.setScale(1);
+    engine.play();  // drums on top
+    renderFrames(quarter);
+    engine.stop();
+    drift.setOn(false);
+    renderFrames(quarter + 6 * siu::kSampleRate);
+
+    if (!siu::saveWav16(path, audio.data(), static_cast<int>(audio.size() / 2), 2, siu::kSampleRate)) {
+        std::fprintf(stderr, "cannot write %s\n", path.c_str());
+        return 1;
+    }
+    const double length = static_cast<double>(audio.size()) / 2.0 / siu::kSampleRate;
+    std::printf("%s  %.1fs, rendered in %.0f ms (%.1f%% of real time on this machine)\n", path.c_str(), length,
+                renderSeconds * 1000.0, 100.0 * renderSeconds / length);
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -86,6 +141,11 @@ int main(int argc, char** argv) {
     if (argc >= 3 && std::strcmp(argv[1], "--demo") == 0) {
         return renderDemo(argv[2], argc >= 4 ? std::atoi(argv[3]) : 4);
     }
-    std::fprintf(stderr, "usage:\n  siu-render --kits <directory>\n  siu-render --demo <file.wav> [bars]\n");
+    if (argc >= 3 && std::strcmp(argv[1], "--drift") == 0) {
+        return renderDrift(argv[2], argc >= 4 ? std::atoi(argv[3]) : 40);
+    }
+    std::fprintf(stderr,
+                 "usage:\n  siu-render --kits <directory>\n  siu-render --demo <file.wav> [bars]\n"
+                 "  siu-render --drift <file.wav> [seconds]\n");
     return 2;
 }
