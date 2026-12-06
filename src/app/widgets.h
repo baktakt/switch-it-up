@@ -59,6 +59,23 @@ private:
     uint32_t seenRungs_[drift::kMaxRungs] = {};
 };
 
+// The mixer: a fader for each pad of the current bank, and the group faders
+// for the drums, the ambient machine, the metronome and everything.
+class MixerScreen {
+public:
+    bool claim(App& app, Touch& touch);
+    void update(App& app, double dt);
+    void draw(App& app);
+
+    // Strips 0..15 are the pads of the current bank, then one per Bus.
+    static constexpr int kStripCount = kPadsPerBank + kNumBuses;
+    static Rect stripRect(int strip);
+    static Rect faderRect(int strip);  // the track the knob slides on
+
+private:
+    float busMeter_[kNumBuses] = {};  // follows the peaks, falls slowly
+};
+
 // The panel that lists the controls.
 class HelpOverlay {
 public:

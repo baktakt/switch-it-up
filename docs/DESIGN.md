@@ -21,7 +21,7 @@ a few loud colours carry meaning. They are never decoration.
 | Tomato | `#FF5B3A` | Pads | Kicks |
 | Sky | `#2FA8F5` | Sequencer | Snares and claps |
 | Mustard | `#F2B822` | Sampler (planned) | Hats and cymbals |
-| Mint | `#2FCF9A` | Sound (planned) | Percussion |
+| Mint | `#2FCF9A` | Mixer, and the sound page per pad (planned) | Percussion |
 | Violet | `#8B5CF6` | Effects and tape (planned) | Tones and bass |
 | Pink | `#FF7EB6` | Drift, the ambient machine | Voices |
 

@@ -34,6 +34,14 @@ void applyDriftSetting(Drift& drift, const char* name, int value) {
     if (std::strcmp(name, "haze") == 0) drift.setHaze(value);
 }
 
+const char* const kBusNames[kNumBuses] = {"drums", "drift", "click", "main"};
+
+void applyMixSetting(Engine& engine, const char* name, int value) {
+    for (int bus = 0; bus < kNumBuses; ++bus) {
+        if (std::strcmp(name, kBusNames[bus]) == 0) engine.setBusLevel(static_cast<Bus>(bus), value);
+    }
+}
+
 }  // namespace
 
 std::string serializeProject(const Engine& engine) {
@@ -57,6 +65,14 @@ std::string serializeProject(const Engine& engine) {
     out << "drift wander " << drift.wander() << '\n';
     out << "drift sparkle " << drift.sparkle() << '\n';
     out << "drift haze " << drift.haze() << '\n';
+    out << "# mix <bus> <level 0-10> and mix pad <pad> <level 0-10>: the mixer, 8 plays a sound as it is\n";
+    for (int bus = 0; bus < kNumBuses; ++bus) {
+        out << "mix " << kBusNames[bus] << ' ' << engine.busLevel(static_cast<Bus>(bus)) << '\n';
+    }
+    for (int pad = 0; pad < kNumPads; ++pad) {
+        if (engine.padLevel(pad) != kUnityMixLevel)
+            out << "mix pad " << (pad + 1) << ' ' << engine.padLevel(pad) << '\n';
+    }
     out << "# step <pattern> <pad> <step> <velocity 1-127> <pitch in semitones>\n";
     for (int pattern = 0; pattern < kNumPatterns; ++pattern) {
         for (int pad = 0; pad < kNumPads; ++pad) {
@@ -79,6 +95,7 @@ bool parseProject(Engine& engine, const std::string& text, std::string* error) {
     }
 
     for (int pattern = 0; pattern < kNumPatterns; ++pattern) engine.clearPattern(pattern);
+    engine.resetMix();  // a project from before the mixer plays everything as it is
 
     while (std::getline(in, line)) {
         if (line.empty() || line[0] == '#') continue;
@@ -101,6 +118,10 @@ bool parseProject(Engine& engine, const std::string& text, std::string* error) {
             engine.setStep(pattern - 1, pad - 1, index - 1, step);  // out of range cells are ignored
         } else if (std::sscanf(line.c_str(), "drift %15s %d", name, &setting) == 2) {
             applyDriftSetting(engine.drift(), name, setting);
+        } else if (std::sscanf(line.c_str(), "mix pad %d %d", &pad, &setting) == 2) {
+            engine.setPadLevel(pad - 1, setting);  // out of range pads are ignored
+        } else if (std::sscanf(line.c_str(), "mix %15s %d", name, &setting) == 2) {
+            applyMixSetting(engine, name, setting);
         }
         // Unknown lines are skipped so newer files still open in older builds.
     }

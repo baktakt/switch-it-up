@@ -87,6 +87,7 @@ App::App()
       padsScreen_(new PadsScreen),
       sequencerScreen_(new SequencerScreen),
       driftScreen_(new DriftScreen),
+      mixerScreen_(new MixerScreen),
       helpOverlay_(new HelpOverlay) {}
 
 App::~App() {
@@ -94,6 +95,7 @@ App::~App() {
     delete padsScreen_;
     delete sequencerScreen_;
     delete driftScreen_;
+    delete mixerScreen_;
     delete helpOverlay_;
 }
 
@@ -366,11 +368,13 @@ void App::handleButtons(double dt) {
         if (ui.shift) {
             undo();
         } else {
-            // Round the three screens: pads, sequencer, drift.
-            const Module next = ui.module == Module::Pads
-                                    ? Module::Sequencer
-                                    : (ui.module == Module::Sequencer ? Module::Drift : Module::Pads);
-            setModule(next);
+            // Round the four screens: pads, sequencer, drift, mixer.
+            switch (ui.module) {
+                case Module::Pads: setModule(Module::Sequencer); break;
+                case Module::Sequencer: setModule(Module::Drift); break;
+                case Module::Drift: setModule(Module::Mixer); break;
+                case Module::Mixer: setModule(Module::Pads); break;
+            }
         }
     }
     if (input_.pressed(Button::L)) {
@@ -421,8 +425,10 @@ void App::handleTouches(double dt) {
                 padsScreen_->claim(*this, touch);
             } else if (ui.module == Module::Sequencer) {
                 sequencerScreen_->claim(*this, touch);
-            } else {
+            } else if (ui.module == Module::Drift) {
                 driftScreen_->claim(*this, touch);
+            } else {
+                mixerScreen_->claim(*this, touch);
             }
         }
     }
@@ -436,8 +442,10 @@ void App::handleTouches(double dt) {
         padsScreen_->update(*this, dt);
     } else if (ui.module == Module::Sequencer) {
         sequencerScreen_->update(*this, dt);
-    } else {
+    } else if (ui.module == Module::Drift) {
         driftScreen_->update(*this, dt);
+    } else {
+        mixerScreen_->update(*this, dt);
     }
 }
 
@@ -504,6 +512,8 @@ uint32_t App::projectFingerprint() const {
                                  drift.level(),      drift.tone(),    drift.motion(), drift.fireflies(),
                                  drift.wander(),     drift.sparkle(), drift.haze()};
     for (int value : driftSettings) add(static_cast<uint32_t>(value + 16));
+    for (int pad = 0; pad < kNumPads; ++pad) add(static_cast<uint32_t>(engine_.padLevel(pad)));
+    for (int bus = 0; bus < kNumBuses; ++bus) add(static_cast<uint32_t>(engine_.busLevel(static_cast<Bus>(bus))));
     return hash;
 }
 
@@ -780,8 +790,10 @@ void App::draw() {
         padsScreen_->draw(*this);
     } else if (ui.module == Module::Sequencer) {
         sequencerScreen_->draw(*this);
-    } else {
+    } else if (ui.module == Module::Drift) {
         driftScreen_->draw(*this);
+    } else {
+        mixerScreen_->draw(*this);
     }
     drawToast();
     if (soundBrowserOpen()) soundBrowser_->draw(*this);
@@ -954,6 +966,24 @@ void App::runTour() {
     ui.helpOpen = true;
     advance(30, idle);
     shot("14-drift-help");
+    ui.helpOpen = false;
+
+    // The mixer: the beat plays under the drone, a finger pulls the hats down.
+    press(Button::Minus);  // drift -> mixer
+    engine_.setPadLevel(4, 9);
+    engine_.setPadLevel(12, 6);
+    engine_.setBusLevel(Bus::Drift, 5);
+    press(Button::Plus);  // play
+    advance(100, idle);
+    const Rect hats = MixerScreen::faderRect(1);
+    advance(1, touchAt(hats.centerX(), hats.y + hats.h * 0.2f));
+    for (int i = 0; i < 12; ++i) advance(1, touchAt(hats.centerX(), hats.y + hats.h * (0.2f + 0.02f * i)));
+    advance(20, idle);
+    shot("15-mixer");
+
+    ui.helpOpen = true;
+    advance(30, idle);
+    shot("16-mixer-help");
     running_ = false;
 }
 

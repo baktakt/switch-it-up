@@ -35,12 +35,17 @@ instrument.
   and ring soft bells in the same scale. The drone and the bells have five
   sounds each to choose from. Touch the pond to play notes on top,
   then go back to the pads: the drone keeps playing under your beat.
+- **Mixer.** A fader for every pad, plus faders for all the drums, the
+  ambient machine, the metronome and the main output. Pull the drone down
+  under the beat, or the hats down under the kick, while it plays.
 - **The small things.** Tap tempo, metronome, undo, autosave, and a mascot
   that squashes on the kick and blinks on the hats.
 
-| Sequencer | Drift | Recording |
-| --- | --- | --- |
-| ![Step sequencer](docs/images/sequencer.png) | ![The drift screen with a drone in a minor](docs/images/drift.png) | ![Recording a kick](docs/images/recording.png) |
+| Sequencer | Drift |
+| --- | --- |
+| ![Step sequencer](docs/images/sequencer.png) | ![The drift screen with a drone in a minor](docs/images/drift.png) |
+| **Recording** | **Mixer** |
+| ![Recording a kick](docs/images/recording.png) | ![The mixer with the drone pulled down under the beat](docs/images/mixer.png) |
 
 What comes next is in the [roadmap](docs/ROADMAP.md): perform effects, a
 pattern chain with WAV export, a sample chopper, and playing the pads by
@@ -74,7 +79,7 @@ test on hardware and help when something goes wrong.
 | Left stick click | Tap the tempo | Metronome |
 | Right stick click | Pick another sound for the pad | Step through swing amounts |
 | + | Play / stop | Save |
-| - | Pads, sequencer, drift | Undo |
+| - | Pads, sequencer, drift, mixer | Undo |
 | + and - held together | Exit | |
 
 Hold a finger on a pad for a moment and the sound browser opens for that pad.
@@ -82,7 +87,8 @@ Hold a finger on a pad for a moment and the sound browser opens for that pad.
 In the sequencer the D-pad moves the cursor, A turns a step on or off, X and Y
 make it louder or softer. In drift, A starts and stops the drone, the D-pad
 picks a control and X and Y turn it up or down; with ZL held the D-pad and
-face buttons play the first eight notes of the scale. Everything is listed in [docs/CONTROLS.md](docs/CONTROLS.md),
+face buttons play the first eight notes of the scale. In the mixer, left and
+right pick a fader and up and down move it. Everything is listed in [docs/CONTROLS.md](docs/CONTROLS.md),
 including the keyboard layout of the desktop build. On the console, touch the
 `?` in the top bar for the same list.
 

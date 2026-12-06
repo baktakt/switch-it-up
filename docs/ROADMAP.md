@@ -36,6 +36,8 @@ from people playing it.
 - [x] Desktop build, unit tests and CI that builds the `.nro`
 - [x] Drift, an ambient machine: a drone in a chosen key and scale, fireflies
   that ring notes of the scale, a reverb, and notes to play on top
+- [x] Mixer: a fader for every pad, group faders for the drums, drift, the
+  metronome and the main output, with meters
 
 ## Next: a complete first version
 

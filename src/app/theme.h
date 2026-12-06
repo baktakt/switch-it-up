@@ -12,7 +12,7 @@
 
 namespace siu {
 
-enum class Module { Pads, Sequencer, Drift };
+enum class Module { Pads, Sequencer, Drift, Mixer };
 
 namespace theme {
 
@@ -37,7 +37,13 @@ constexpr Color kViolet = rgb(0x8B5CF6);
 constexpr Color kPink = rgb(0xFF7EB6);
 
 constexpr Color moduleColor(Module module) {
-    return module == Module::Pads ? kTomato : (module == Module::Sequencer ? kSky : kPink);
+    switch (module) {
+        case Module::Pads: return kTomato;
+        case Module::Sequencer: return kSky;
+        case Module::Drift: return kPink;
+        case Module::Mixer: return kMint;
+    }
+    return kTomato;
 }
 
 // The night pond of the drift screen

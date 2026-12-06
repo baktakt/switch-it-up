@@ -23,6 +23,7 @@ add_executable(switch-it-up
     http.cpp
     input.cpp
     main.cpp
+    mixer_screen.cpp
     pads_screen.cpp
     sequencer_screen.cpp
     sound_bank.cpp

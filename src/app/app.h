@@ -43,6 +43,9 @@ enum : int {
     DriftPond,
     DriftPower,
     DriftControl,
+    TabMixer,
+    MixerFader,  // index: the strip, see MixerScreen
+    MixerName,   // the name at the top of a pad strip: plays the pad
 };
 }  // namespace Zone
 
@@ -85,6 +88,7 @@ struct UiState {
     int selectedPad = 0;  // 0..kNumPads-1: the track the cursor is on, the pad the step strip shows
     int cursorStep = 0;
     int driftCursor = 0;       // the selected control on the drift screen
+    int mixerBus = -1;         // the selected group fader on the mixer, -1 when a pad strip is selected
     bool shift = false;        // ZL is held
     bool erasing = false;      // ZL and ZR are held: hits clear a pad instead of playing it
     bool recordLatch = false;  // record armed from the touch screen
@@ -102,6 +106,7 @@ class TopBar;
 class PadsScreen;
 class SequencerScreen;
 class DriftScreen;
+class MixerScreen;
 class HelpOverlay;
 
 class App {
@@ -181,6 +186,7 @@ private:
     PadsScreen* padsScreen_ = nullptr;
     SequencerScreen* sequencerScreen_ = nullptr;
     DriftScreen* driftScreen_ = nullptr;
+    MixerScreen* mixerScreen_ = nullptr;
     HelpOverlay* helpOverlay_ = nullptr;
 
     // Sounds from the library and the card, and the panel that picks them.
