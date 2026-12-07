@@ -81,10 +81,17 @@ endif()
 
 if(SIU_BUILD_TESTS)
     enable_testing()
-    # The input handling and the sound library have no SDL in them, so they are
-    # tested here as well. The library is built without a network for the tests.
+    # The input handling, the motion sensors and the sound library have no SDL in
+    # them, so they are tested here as well. The library is built without a
+    # network for the tests.
     find_package(Threads REQUIRED)
-    add_executable(siu-tests tests/tests.cpp src/app/http.cpp src/app/input.cpp src/app/sound_library.cpp)
+    add_executable(siu-tests
+        tests/tests.cpp
+        src/app/http.cpp
+        src/app/input.cpp
+        src/app/motion.cpp
+        src/app/sound_library.cpp
+    )
     target_link_libraries(siu-tests PRIVATE siu_core siu_options Threads::Threads)
     add_test(NAME unit COMMAND siu-tests)
 endif()

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "app/input.h"
+#include "app/motion.h"
 #include "app/pet_sprites.h"
 #include "app/sound_library.h"
 #include "core/audio_feed.h"
@@ -373,22 +374,46 @@ void testSettings() {
     CHECK(siu::parseSettings(settings,
                              "switch-it-up settings 1\npet dog\n"));  // a file without the line: back to the usual
     CHECK(!settings.audioBuffered);
+    // How the motion sensors are used, and whether a note can be felt: only written when it is not the usual.
+    using siu::MotionMode;
+    CHECK(settings.motion == MotionMode::On);
+    CHECK(settings.rumble);
+    CHECK(siu::serializeSettings(settings).find("motion") == std::string::npos);
+    CHECK(siu::serializeSettings(settings).find("rumble") == std::string::npos);
+    for (MotionMode mode :
+         {MotionMode::Off, MotionMode::On, MotionMode::FlipLean, MotionMode::FlipRaise, MotionMode::FlipBoth}) {
+        settings.motion = mode;
+        settings.rumble = mode != MotionMode::FlipLean;
+        siu::Settings read;
+        CHECK(siu::parseSettings(read, siu::serializeSettings(settings)));
+        CHECK(read.motion == mode);
+        CHECK(read.rumble == settings.rumble);
+    }
+    CHECK(siu::parseSettings(settings, "switch-it-up settings 1\nmotion sideways\nrumble maybe\n"));
+    CHECK(settings.motion == MotionMode::On);
+    CHECK(settings.rumble);
+    CHECK(siu::parseSettings(settings, "switch-it-up settings 1\nmotion off\nrumble off\nmotion\n"));
+    CHECK(settings.motion == MotionMode::Off);
+    CHECK(!settings.rumble);
 
     const std::string path = "siu-test-settings.txt";
     settings.pet = Pet::Dog;
     settings.audioBuffer = 2048;
     settings.audioBuffered = true;
+    settings.motion = MotionMode::FlipBoth;
     CHECK(siu::saveSettings(settings, path));
     siu::Settings loaded;
     CHECK(siu::loadSettings(loaded, path));
     CHECK(loaded.pet == Pet::Dog);
     CHECK_EQ(loaded.audioBuffer, 2048);
     CHECK(loaded.audioBuffered);
+    CHECK(loaded.motion == MotionMode::FlipBoth);
     std::remove(path.c_str());
     CHECK(!siu::loadSettings(loaded, path));
     CHECK(loaded.pet == Pet::Unset);
     CHECK_EQ(loaded.audioBuffer, 0);
     CHECK(!loaded.audioBuffered);
+    CHECK(loaded.motion == MotionMode::On);
 }
 
 // A sound card for AudioHealth: it asks for `buffer` frames at a time and takes `share` of real
@@ -2521,6 +2546,260 @@ void testDriftInProject() {
     CHECK_EQ(third->drift().octave(), siu::drift::kMinOctave);
 }
 
+// ---- Motion: what a hand does with a sensor in it ----------------------------------
+
+// A hand with a motion sensor in it. It reports what the sensor of a console
+// would report while the hand moves: the pull of the earth, and how fast the
+// hand turns.
+struct TestHand {
+    float gyro = 1.0f;                // -1: a gyro that counts the other way round, 0: one that says nothing
+    float spin = 0.0f;                // turns per second the gyro reports on top, around x, whatever the hand does
+    float jolt = 0.0f;                // g: how hard the hand shakes while it moves
+    float lean = 0.0f, raise = 0.0f;  // radians: where the hand is now
+    double time = 0.0;
+
+    static void downAt(float leanNow, float raiseNow, float* down) {
+        down[0] = std::sin(leanNow) * std::cos(raiseNow);
+        down[1] = -std::sin(raiseNow);
+        down[2] = -std::cos(leanNow) * std::cos(raiseNow);
+    }
+
+    // Moves to a new position in `seconds`: 60 frames a second with three readings each.
+    void moveTo(siu::Motion& motion, float toLean, float toRaise, float seconds) {
+        const int frames = std::max(1, static_cast<int>(std::lround(seconds * 60.0f)));
+        const float fromLean = lean, fromRaise = raise;
+        const float step = 1.0f / 180.0f;
+        int reading = 0;
+        for (int frame = 0; frame < frames; ++frame) {
+            siu::MotionInput input;
+            input.present = true;
+            input.count = 3;
+            for (int i = 0; i < 3; ++i) {
+                ++reading;
+                const float along = static_cast<float>(reading) / static_cast<float>(frames * 3);
+                float before[3], now[3];
+                downAt(lean, raise, before);
+                lean = fromLean + (toLean - fromLean) * along;
+                raise = fromRaise + (toRaise - fromRaise) * along;
+                downAt(lean, raise, now);
+                // Seen from the sensor "down" moves by down x turn, so the turn is its change x down.
+                const float change[3] = {(now[0] - before[0]) / step, (now[1] - before[1]) / step,
+                                         (now[2] - before[2]) / step};
+                const float turn[3] = {change[1] * now[2] - change[2] * now[1], change[2] * now[0] - change[0] * now[2],
+                                       change[0] * now[1] - change[1] * now[0]};
+                time += step;
+                siu::MotionSample& sample = input.samples[i];
+                for (int axis = 0; axis < 3; ++axis) {
+                    sample.accel[axis] = now[axis];
+                    sample.gyro[axis] = gyro * turn[axis] / 6.2831853f;
+                }
+                sample.accel[0] += jolt * static_cast<float>(std::sin(6.2831853 * 9.0 * time));
+                sample.gyro[0] += spin;
+            }
+            motion.update(input, 1.0 / 60.0);
+        }
+    }
+
+    // Waves the hand about for a few seconds, the way a player does.
+    void wave(siu::Motion& motion) {
+        for (int round = 0; round < 3; ++round) {
+            moveTo(motion, 0.5f, 0.1f, 0.3f);
+            moveTo(motion, -0.4f, 0.4f, 0.4f);
+            moveTo(motion, 0.2f, -0.4f, 0.3f);
+            moveTo(motion, 0.0f, 0.0f, 0.3f);
+        }
+    }
+};
+
+void testMotion() {
+    const double dt = 1.0 / 60.0;
+
+    // No sensor: nothing to tell
+    siu::Motion nobody;
+    siu::MotionInput absent;
+    for (int frame = 0; frame < 60; ++frame) nobody.update(absent, dt);
+    CHECK(!nobody.present());
+    CHECK(nobody.lean() == 0.0f && nobody.raise() == 0.0f && nobody.shake() == 0.0f);
+    CHECK(!nobody.agreementKnown());
+    nobody.center();  // asking for it early does no harm
+    CHECK(!nobody.present());
+
+    // The way the hand holds the sensor at first is the rest position
+    siu::Motion motion;
+    TestHand hand;
+    hand.moveTo(motion, 0.0f, 0.0f, 0.1f);
+    CHECK(!motion.present());  // it takes a moment to be sure
+    hand.moveTo(motion, 0.0f, 0.0f, 0.3f);
+    CHECK(motion.present());
+    CHECK(std::fabs(motion.lean()) < 0.01f);
+    CHECK(std::fabs(motion.raise()) < 0.01f);
+    CHECK(motion.shake() == 0.0f);
+
+    // Lean and raise are followed, each on its own
+    hand.moveTo(motion, 0.5f, 0.0f, 0.3f);
+    CHECK(std::fabs(motion.lean() - 0.5f) < 0.03f);
+    CHECK(std::fabs(motion.raise()) < 0.03f);
+    hand.moveTo(motion, 0.5f, 0.4f, 0.3f);
+    CHECK(std::fabs(motion.lean() - 0.5f) < 0.04f);
+    CHECK(std::fabs(motion.raise() - 0.4f) < 0.03f);
+    hand.moveTo(motion, -0.6f, -0.3f, 0.5f);
+    CHECK(std::fabs(motion.lean() + 0.6f) < 0.04f);
+    CHECK(std::fabs(motion.raise() + 0.3f) < 0.03f);
+    // Held still, it stays where it is
+    hand.moveTo(motion, -0.6f, -0.3f, 3.0f);
+    CHECK(std::fabs(motion.lean() + 0.6f) < 0.01f);
+    CHECK(std::fabs(motion.raise() + 0.3f) < 0.01f);
+    hand.moveTo(motion, 0.0f, 0.0f, 0.3f);
+    CHECK(std::fabs(motion.lean()) < 0.03f);
+    CHECK(std::fabs(motion.raise()) < 0.03f);
+
+    // The gyro makes it quick: a flick of the wrist is there at once
+    CHECK(motion.agreementKnown());
+    CHECK(motion.agreement() > 0.8f && motion.agreement() < 1.2f);
+    CHECK_EQ(motion.gyroUse(), 1);
+    hand.moveTo(motion, 0.5f, 0.0f, 0.1f);
+    CHECK(std::fabs(motion.lean() - 0.5f) < 0.04f);
+    hand.moveTo(motion, 0.0f, 0.0f, 0.1f);
+    CHECK(std::fabs(motion.lean()) < 0.04f);
+
+    // A shake is felt, does not throw the hand off, and dies away
+    hand.moveTo(motion, 0.3f, 0.0f, 0.3f);
+    hand.jolt = 2.5f;
+    hand.moveTo(motion, 0.3f, 0.0f, 0.5f);
+    CHECK(motion.shake() > 0.4f);
+    CHECK(motion.shake() <= 1.0f);
+    CHECK(std::fabs(motion.lean() - 0.3f) < 0.1f);
+    hand.jolt = 0.0f;
+    hand.moveTo(motion, 0.3f, 0.0f, 2.5f);
+    CHECK(motion.shake() < 0.02f);
+    CHECK(std::fabs(motion.lean() - 0.3f) < 0.02f);
+    // A gentle wobble is no shake
+    hand.jolt = 0.3f;
+    hand.moveTo(motion, 0.3f, 0.0f, 0.5f);
+    CHECK(motion.shake() < 0.02f);
+    // Nor is the buzz of the motor next to the sensor, for as long as the app says it buzzes
+    hand.jolt = 2.5f;
+    motion.hush(0.3f);
+    hand.moveTo(motion, 0.3f, 0.0f, 0.25f);
+    CHECK(motion.shake() < 0.02f);
+    hand.moveTo(motion, 0.3f, 0.0f, 0.4f);
+    CHECK(motion.shake() > 0.4f);  // after that a shake is a shake again
+    motion.hush(std::numeric_limits<float>::quiet_NaN());
+    motion.hush(1e9f);  // never for long
+    hand.moveTo(motion, 0.3f, 0.0f, 2.5f);
+    hand.moveTo(motion, 0.3f, 0.0f, 0.4f);
+    CHECK(motion.shake() > 0.4f);
+    hand.jolt = 0.0f;
+    hand.moveTo(motion, 0.3f, 0.0f, 2.5f);
+
+    // A new rest position: angles count from where the hand is now
+    motion.center();
+    CHECK(motion.lean() == 0.0f && motion.raise() == 0.0f);
+    hand.moveTo(motion, 0.5f, 0.0f, 0.3f);
+    CHECK(std::fabs(motion.lean() - 0.2f) < 0.03f);
+    CHECK(std::fabs(motion.raise()) < 0.03f);
+
+    // Readings that are no numbers are skipped
+    siu::MotionInput broken;
+    broken.present = true;
+    broken.count = 2;
+    broken.samples[0].accel[2] = std::numeric_limits<float>::quiet_NaN();
+    broken.samples[1].accel[2] = -1.0f;
+    broken.samples[1].gyro[1] = std::numeric_limits<float>::infinity();
+    for (int frame = 0; frame < 10; ++frame) motion.update(broken, dt);
+    CHECK(std::isfinite(motion.lean()) && std::isfinite(motion.raise()) && std::isfinite(motion.shake()));
+    CHECK(std::fabs(motion.lean() - 0.2f) < 0.03f);
+    // More readings than fit are not read past the end
+    siu::MotionInput crowded;
+    crowded.present = true;
+    crowded.count = 1000;
+    for (siu::MotionSample& sample : crowded.samples) sample.accel[2] = -1.0f;
+    motion.update(crowded, dt);
+    CHECK(std::isfinite(motion.lean()));
+
+    // The sensor goes away: after a moment the hand is gone, and when it
+    // comes back it starts from a new rest position
+    hand.moveTo(motion, 0.5f, 0.0f, 0.2f);
+    for (int frame = 0; frame < 12; ++frame) motion.update(absent, dt);
+    CHECK(motion.present());  // a short gap is nothing
+    for (int frame = 0; frame < 30; ++frame) motion.update(absent, dt);
+    CHECK(!motion.present());
+    CHECK(motion.lean() == 0.0f);
+    hand.moveTo(motion, 0.5f, 0.0f, 0.4f);
+    CHECK(motion.present());
+    CHECK(std::fabs(motion.lean()) < 0.02f);
+    hand.moveTo(motion, 0.1f, 0.0f, 0.3f);
+    CHECK(std::fabs(motion.lean() + 0.4f) < 0.04f);
+
+    // A sensor that is there but has nothing new this frame changes nothing
+    siu::MotionInput quiet;
+    quiet.present = true;
+    const float before = motion.lean();
+    for (int frame = 0; frame < 30; ++frame) motion.update(quiet, dt);
+    CHECK(motion.present());
+    CHECK(motion.lean() == before);
+
+    // Held upright like a torch, it works the same
+    siu::Motion upright;
+    TestHand torch;
+    torch.raise = 1.2f;
+    torch.moveTo(upright, 0.0f, 1.2f, 0.4f);
+    CHECK(upright.present());
+    CHECK(std::fabs(upright.raise()) < 0.01f);
+    torch.moveTo(upright, 0.0f, 0.9f, 0.3f);
+    CHECK(std::fabs(upright.raise() + 0.3f) < 0.03f);
+    CHECK(std::fabs(upright.lean()) < 0.03f);
+}
+
+void testMotionWithOddGyro() {
+    // A gyro that counts the other way round is found out and turned around
+    siu::Motion reversed;
+    TestHand hand;
+    hand.gyro = -1.0f;
+    hand.moveTo(reversed, 0.0f, 0.0f, 0.4f);
+    CHECK(!reversed.agreementKnown());  // it has not moved yet
+    CHECK_EQ(reversed.gyroUse(), 1);
+    hand.wave(reversed);
+    CHECK(reversed.agreementKnown());
+    CHECK(reversed.agreement() < -0.8f && reversed.agreement() > -1.2f);
+    CHECK_EQ(reversed.gyroUse(), -1);
+    hand.moveTo(reversed, 0.5f, 0.0f, 0.1f);  // and then it is as quick as a good one
+    CHECK(std::fabs(reversed.lean() - 0.5f) < 0.04f);
+    hand.moveTo(reversed, 0.5f, 0.3f, 0.1f);
+    CHECK(std::fabs(reversed.raise() - 0.3f) < 0.04f);
+
+    // A gyro that says nothing: the pull of the earth alone still gets there, a little later
+    siu::Motion silent;
+    TestHand mute;
+    mute.gyro = 0.0f;
+    mute.moveTo(silent, 0.0f, 0.0f, 0.4f);
+    mute.wave(silent);
+    mute.moveTo(silent, 0.5f, 0.0f, 0.1f);
+    CHECK(silent.lean() < 0.4f);  // not there yet
+    mute.moveTo(silent, 0.5f, 0.0f, 2.0f);
+    CHECK(std::fabs(silent.lean() - 0.5f) < 0.02f);
+
+    // A gyro that tells a story of its own is left out
+    siu::Motion confused;
+    TestHand liar;
+    liar.gyro = 0.0f;
+    liar.spin = 0.3f;
+    liar.moveTo(confused, 0.0f, 0.0f, 0.4f);
+    liar.wave(confused);
+    CHECK(confused.agreementKnown());
+    CHECK(std::fabs(confused.agreement()) < 0.25f);
+    CHECK_EQ(confused.gyroUse(), 0);
+    liar.moveTo(confused, 0.5f, 0.2f, 0.3f);
+    liar.moveTo(confused, 0.5f, 0.2f, 0.8f);
+    CHECK(std::fabs(confused.lean() - 0.5f) < 0.03f);
+    CHECK(std::fabs(confused.raise() - 0.2f) < 0.03f);
+    // When it comes to its senses, it is used again
+    liar.gyro = 1.0f;
+    liar.spin = 0.0f;
+    for (int round = 0; round < 6; ++round) liar.wave(confused);
+    CHECK_EQ(confused.gyroUse(), 1);
+}
+
 // ---- The mixer ---------------------------------------------------------------------
 
 // The output of one full velocity hit on pad 0, measured in the middle of a long tone.
@@ -3077,6 +3356,33 @@ void testInputButtons() {
     CHECK_EQ(input.rightX() * 100.0f, 75);
     CHECK_EQ(input.rightY() * 100.0f, -100);
     CHECK_EQ(input.idleTime() * 1000.0, 0);
+
+    // So is the left stick, next to the steps it makes, and all buttons can be had at once.
+    raw.leftX = -0.5f;
+    raw.leftY = 0.25f;
+    raw.buttons = siu::Button::L | siu::Button::Down;
+    input.update(raw, dt);
+    CHECK_EQ(input.leftX() * 100.0f, -50);
+    CHECK_EQ(input.leftY() * 100.0f, 25);
+    CHECK_EQ(input.heldButtons(), siu::Button::L | siu::Button::Down);
+    CHECK_EQ(input.pressedButtons(), siu::Button::L | siu::Button::Down);
+    raw.buttons = siu::Button::Down;
+    input.update(raw, dt);
+    CHECK_EQ(input.releasedButtons(), siu::Button::L);
+    CHECK_EQ(input.pressedButtons(), 0u);
+
+    // The motion sensors are passed on as they are.
+    CHECK(!input.motion(0).present && !input.motion(1).present);
+    raw.motion[1].present = true;
+    raw.motion[1].count = 2;
+    raw.motion[1].samples[1].accel[2] = -1.0f;
+    raw.motion[1].samples[1].gyro[0] = 0.5f;
+    input.update(raw, dt);
+    CHECK(!input.motion(0).present);
+    CHECK(input.motion(1).present);
+    CHECK_EQ(input.motion(1).count, 2);
+    CHECK(input.motion(1).samples[1].accel[2] == -1.0f && input.motion(1).samples[1].gyro[0] == 0.5f);
+    CHECK(input.motion(7).present);  // a sensor that is not there is the last one, not somebody else's memory
 }
 
 void testInputTouches() {
@@ -3196,6 +3502,8 @@ const TestCase kTests[] = {
     {"drift sounds", testDriftSounds},
     {"drift plays under the beat", testDriftPlaysUnderTheBeat},
     {"drift in a project", testDriftInProject},
+    {"motion: lean, raise and shake", testMotion},
+    {"motion with an odd gyro", testMotionWithOddGyro},
     {"mix gain", testMixGain},
     {"mixer levels", testMixerLevels},
     {"fader glides", testFaderGlides},
