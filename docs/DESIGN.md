@@ -24,14 +24,26 @@ a few loud colours carry meaning. They are never decoration.
 | Mint | `#2FCF9A` | Mixer, and the sound page per pad (planned) | Percussion |
 | Violet | `#8B5CF6` | Effects and tape (planned) | Tones and bass |
 | Pink | `#FF7EB6` | Drift, the ambient machine | Voices |
+| Lime | `#A3D93A` | Sway, the instrument for two hands | |
 
 The frame around the screen takes the colour of the module you are in, so you
 always know where you are. A pad lights up in the colour of its sound.
 
-**The night pond.** Drift is the one screen with a dark surface: a pond in
-night blue (`#24223A`, lines `#3A3756`) where fireflies (`#FFE27A`) glow. It
-keeps the flat rules: the drone is drawn as stacked bands of the module
-colour, see-through, that breathe with the sound.
+**The night pond.** Drift and sway are the two screens with a dark surface:
+a pond in night blue (`#24223A`, lines `#3A3756`) where fireflies (`#FFE27A`)
+glow. It keeps the flat rules: the drone is drawn as stacked bands of the
+module colour, see-through, that breathe with the sound.
+
+**The reeds.** Sway stands at the same pond. Ten reeds (`#5E7A4E`, their
+heads `#8E8672`) are its strings: tall ones for low notes, and one that is
+plucked lights up in firefly yellow and swings. The moon (`#F6EFD9`) is the
+chord, a thin sickle while it is quiet and full, with the name of the chord
+on it, while one sounds. One firefly is the playing hand. What the picture
+shows is what the hands do: the firefly goes where the right hand leans and
+rises with it, the moon follows the left hand, and the mist over the water
+is as high as the chord is loud. Lime is too light for type on paper, so
+where sway needs coloured type there it uses a darker green of the same
+family.
 
 **Type.** Labels are set in Quicksand Bold and always lowercase. Numbers are
 set in JetBrains Mono ExtraBold so they do not jump around when they change.

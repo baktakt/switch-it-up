@@ -53,6 +53,35 @@ round of testing on real consoles.
   group faders for the drums, drift, the metronome and the main output, and
   meters. Faders glide, so moving one never clicks. Levels are saved with
   the project.
+- Sway, an instrument for two hands on its own screen (`sway` in the top
+  bar). The D-pad holds one of eight chords of drift's key and scale, and
+  B, Y, X and A pluck ten reeds that are always tuned to that chord. R is a
+  finger on the reeds for strumming and ZR hushes them. There are five note
+  sounds (harp, pick, felt, keys, glow), four chord sounds (warm, hollow,
+  organ, glass), three kinds of chords (plain, rich, open), an echo that
+  follows the tempo, an arpeggiator that plucks in time with the beat, and
+  a hold switch that keeps a chord sounding while you play or go to
+  another screen. Its settings are saved with the project, and it has a
+  group fader in the mixer. `siu-render --sway` renders a short piece on it
+  to a WAV file.
+- Motion: with a Joy-Con in each hand, leaning the right one moves the hand
+  along the reeds of sway and raising it brightens the notes, leaning the
+  left one lifts the chord through its inversions and raising it swells
+  the chord, and a shake of either makes everything shimmer. With one
+  sensor (Joy-Cons on the console, or a controller in one piece) it is the
+  right hand. The sticks do the same, and the touch screen plucks, strums
+  and holds chords too. A click of the right stick sets the middle. The
+  `motion` control on the sway screen switches motion off or turns a
+  direction around, and is kept in `settings.txt`. This has not been tried
+  on a real console yet.
+- A plucked note of sway is felt as a short buzz at its own pitch in the
+  hand that played it, and a chord as a soft knock in the other hand. The
+  line `rumble off` in `settings.txt` switches that off.
+- The desktop build can play sway without Joy-Cons: the keyboard plucks the
+  reeds, and the mouse stands in for a hand that leans, rises and shakes.
+  A game controller with motion sensors is read like a Joy-Con.
+- The log says which controllers are held, where each motion sensor reports
+  "down", and whether its gyro agrees with its accelerometer.
 
 ### Fixed
 
@@ -86,6 +115,11 @@ round of testing on real consoles.
   the buffers.
 - The sound of the engine arrives 2 ms later than before: the time the
   limiter needs to see a loud moment coming.
-- `-` now walks through four screens: pads, sequencer, drift and mixer.
+- `-` now walks through five screens: pads, sequencer, drift, sway and
+  mixer.
+- The chips of the top bar are a little narrower, to make room for `sway`.
+  In the mixer the pad strips are a little narrower too, to make room for a
+  fifth group fader, and the `drift` strip reads `on` or `off` instead of
+  `drone on` or `drone off`.
 - `Engine::setPadGain` and `Engine::setMasterGain` are replaced by fader
   levels: `setPadLevel` and `setBusLevel`.

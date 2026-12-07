@@ -6,9 +6,9 @@ ones below it.
 ```
  platform                    app                                   core
 +------------------+   +----------------------------------+   +------------------+
-| Switch: libnx    |   | Input    presses, repeats, touch |   | Engine           |
+| Switch: libnx    |   | Input    presses, touch, motion  |   | Engine           |
 | pad and touch    |-->| App      state and actions       |-->|  pads, voices,   |
-| Desktop: keys,   |   | screens  pads, steps, drift, mix |   |  sequencer clock |
+| Desktop: keys,   |   | screens  pads seq drift sway mix |   |  sequencer clock |
 | mouse, gamepad   |   | Canvas   one texture, one batch  |   | kits, wav, files |
 +------------------+   +----------------------------------+   +------------------+
    fills RawInput          sends commands, reads state           render() runs on
@@ -17,9 +17,9 @@ ones below it.
 
 | Folder | What lives there | May use |
 | --- | --- | --- |
-| `src/core` | Audio engine, sequencer, built-in kits, WAV and project files | The C++ standard library only |
-| `src/app` | The app: input handling, screens, drawing, downloads from the sound library | `core`, SDL2, SDL2_ttf, libcurl (`http.cpp` only) |
-| `src/platform` | Buttons, touch, data folder, memory mode and the console's own way to take sound, once for the Switch and once for the desktop | `app/input.h`, `core`, SDL2, libnx (Switch file only) |
+| `src/core` | Audio engine, sequencer, the two synthesisers (drift and sway), built-in kits, WAV and project files | The C++ standard library only |
+| `src/app` | The app: input handling, what the hands do with the motion sensors, screens, drawing, downloads from the sound library | `core`, SDL2, SDL2_ttf, libcurl (`http.cpp` only) |
+| `src/platform` | Buttons, touch, motion sensors, the buzz in the controllers, data folder, memory mode and the console's own way to take sound, once for the Switch and once for the desktop | `app/input.h`, `core`, SDL2, libnx (Switch file only) |
 
 Keeping `core` free of SDL and libnx is what lets the unit tests and the
 offline renderer run anywhere, and it keeps the door open for other front
@@ -92,9 +92,9 @@ playback rate.
 
 ## The mixer
 
-Every pad has a fader, and four group faders (`Bus` in `core/engine.h`) sit
-on top: drums (all voices), drift (the ambient machine), click (the
-metronome) and main. A fader is a whole number from 0 to 10, stored as an
+Every pad has a fader, and five group faders (`Bus` in `core/engine.h`) sit
+on top: drums (all voices), drift (the ambient machine), sway (the
+instrument for two hands), click (the metronome) and main. A fader is a whole number from 0 to 10, stored as an
 atomic, and `mixGain` turns it into a gain on a square curve: 8 plays a
 sound as it is, 4 is about -12 dB, 10 about +4 dB, 0 is silent. The main
 fader at 8 is a gain of 0.8, which leaves room before the limiter: one sound
@@ -274,6 +274,64 @@ takes about 0.3 % of real time on a desktop computer
 (`siu-render --drift drift.wav` prints the figure). The Switch is several
 times slower and has not been measured yet.
 
+## Sway, the instrument for two hands
+
+`core/sway.h` is the second synthesiser the engine owns. It has a bus of its
+own and is rendered between two steps of the sequencer, like the drums, so
+its arpeggio starts on the same sample as a kick. It reads its key and scale
+from drift and follows the rules of the audio thread in the same way:
+settings and what the hands do are atomics, plucked notes travel through a
+lock-free queue, and which reeds rang and how far the chord has faded in are
+published as atomics for the screen.
+
+- **Chords.** `sway::chord` builds eight chords from the scale: four that
+  stand on the notes most songs in that scale use, and behind each a shade
+  that shares two of its three notes with it. A chord is stacked from the
+  notes the scale has, so it never leaves the key: a third and a fifth
+  (plain), a seventh on top (rich), or a second or fourth in place of the
+  third (open). The same function names it. The tests check for every key,
+  scale and shape that a chord stays in the scale and has a name of its
+  own.
+- **Reeds.** The ten reeds are the notes of the chord from the key note
+  upwards (`sway::stringNote`). Every chord is laid out from that same
+  note, so when the chord changes a reed moves by a few semitones at most
+  and never leaps: a strum over a chord change sounds like one instrument.
+  Notes that still ring and have no place in the new chord fade out over
+  200 ms.
+- **Strings.** Harp, pick and felt are plucked strings: a burst of filtered
+  noise goes round a delay line that is one turn of the note long, and a
+  small filter in the loop takes some of the top away on every turn. An
+  all-pass filter holds the part of a frame the delay line cannot, so the
+  notes are in tune up to the top, and the loss per turn is worked out from
+  how long the note should ring. Fourteen voices, each with a delay line of
+  1024 frames that is allocated once.
+- **Keys and glow.** Sine waves from the table: one bent by another for the
+  keys, a sine with its octave that swells in for glow.
+- **The chord.** Up to five voices hold the chord and a bass note under it,
+  each two slightly detuned oscillators, all through one low-pass. The
+  oscillators are what the chord sound swaps, in the way drift's drone does.
+  When the chord changes, the notes both chords share ring on.
+- **The hands.** `setBloom` opens and closes the two filters and makes the
+  chord louder or softer, `setLift` lets the chord climb or sink through its
+  inversions, one note at a time, and `setShimmer` reads everything from a
+  short delay line at a point that swings, which bends the pitch. All three
+  are smoothed on the audio thread, so a jittery sensor cannot make the
+  sound jump.
+- **Echo.** Two delay lines that feed each other, three 16th notes long, so
+  the repeats bounce from side to side and fall between the notes of a beat.
+  Its length glides when the tempo changes while it sounds, and jumps when
+  nothing sounds.
+- **Arp.** `Engine::fireStep` tells sway about every step, and sway plucks
+  one of the four reeds under the hand on every quarter, 8th or 16th. So
+  the arp has the swing of the beat for free. While the beat is stopped,
+  sway counts steps by itself at the same tempo.
+
+When nothing sounds and the echo has died away, `Sway::render` returns at
+once. A piece with chords, strums and an arp over the demo beat renders in
+about 0.5 % of real time on a desktop computer (`siu-render --sway sway.wav`
+prints the figure). The Switch is several times slower and has not been
+measured yet.
+
 ## Built-in kits
 
 `core/kits.cpp` builds both kits from scratch when the app starts: sine
@@ -371,9 +429,10 @@ it for the TV when docked and for the window on a desktop.
 
 ## Input
 
-The platform layer fills a `RawInput` once per frame: held buttons, sticks and
-up to ten touch points in screen coordinates. `Input` turns that into presses,
-releases, auto-repeat for the D-pad and the life of each touch.
+The platform layer fills a `RawInput` once per frame: held buttons, sticks,
+up to ten touch points in screen coordinates, and what the motion sensors
+measured since the last frame. `Input` turns that into presses, releases,
+auto-repeat for the D-pad and the life of each touch.
 
 A touch belongs to the widget that claims it on the frame it lands
 (`Touch::zone`), and stays with that widget until the finger lifts. That is
@@ -384,21 +443,64 @@ Every pad hit, whatever its source, goes through `App::hitPad`. The screens
 never call the engine's trigger directly, so recording, erasing and the
 animations behave the same for touch, buttons and keyboard.
 
+### Motion
+
+Sway is played by leaning, raising and shaking the controllers. The readings
+go through four small steps, and only the first knows the hardware:
+
+1. **The platform** copies the readings of each sensor into
+   `RawInput::motion` as they are: the pull on the sensor in g and how fast
+   it turns, up to eight readings a frame, the oldest first. Sensor 0 is the
+   left Joy-Con, sensor 1 the right one, or the only one there is.
+   `app/input.h` says which way the three directions point.
+2. **`Motion`** (`app/motion.h`) works out what a hand does. The gyro is
+   quick but wanders off, the accelerometer is right but only while the hand
+   is still, so the turning is followed from reading to reading and the pull
+   of the earth corrects it slowly. From that come two angles, counted from
+   a rest position that `center()` sets: lean, a roll of the wrist, and
+   raise. A pull much stronger or weaker than the earth's is a shake.
+3. **`handMotion`** (`app/sway_player.h`) applies what the player set up:
+   motion off, or a direction turned around. It also takes the first few
+   degrees away, so that a hand that holds still plays the same notes.
+4. **`SwayPlayer`** turns hands, sticks and buttons into music: where the
+   hand is over the reeds, which four are under it, what a strum plucks, how
+   far each hand opens the sound. It calls `core/sway.h`.
+
+`Motion` and `SwayPlayer` have no SDL and no libnx in them, and the tests
+drive them with a simulated hand.
+
+Nobody has held a console while this was written, so `Motion` does not
+trust what it was told about the sensors. It compares what the gyro says
+with how the accelerometer's "down" really moves. If the two agree it uses
+the gyro, if they agree with the sign turned around it uses the gyro turned
+around, and if they have nothing to do with each other it leaves the gyro
+out and works from the accelerometer alone. The log says what it found.
+What it cannot find out by itself, which way is left and which is up, the
+player can turn around with the `motion` control.
+
+`platform::buzz` is the way back to the hands: a short buzz at the pitch of
+the plucked note. The motors sit next to the sensors, so `Motion::hush`
+keeps their buzz from being read as a shake.
+
 ### Adding another way to play
 
-Joy-Con motion, rumble or a MIDI keyboard fit into this without changes to the
-screens:
+More motion, more rumble or a MIDI keyboard fit into this without changes to
+the screens. Sway shows the way:
 
 1. Read the device in `platform_switch.cpp` and add what you read to
-   `RawInput` (for motion: acceleration and angular velocity per Joy-Con).
+   `RawInput`, as it is.
 2. Turn the raw data into musical events in `src/app`, in a class with no
-   SDL or libnx in it, so it can be unit tested with recorded data.
+   SDL or libnx in it, so it can be unit tested with recorded or simulated
+   data.
 3. Call `App::hitPad` for hits. Effects get their own action on `App`.
+
+For air drums, step 1 is done: `Motion` already knows where a hand points
+and how hard it is jolted.
 
 ## Files
 
 **Projects** are plain text (`core/project.h`), one line per step, one per
-drift setting and one per mixer fader (pads only when they are not at 8), so they can be read, compared and repaired by hand. Saving writes a temporary file first
+setting of drift and of sway and one per mixer fader (pads only when they are not at 8), so they can be read, compared and repaired by hand. Saving writes a temporary file first
 and replaces the old file only when the new one is complete, so a full card
 never leaves half a project behind. If the app is cut off between those two
 steps, the next start finishes the job.
@@ -410,7 +512,11 @@ next to the project, are written the same safe way, and are read once at
 the start. A file without a mascot means a first start: the app asks for
 one. One line is only ever written by hand, and the app keeps it when it
 writes the file again: `audio-output buffered`, for a console on which the
-direct way to play sound does not work out.
+direct way to play sound does not work out. The `motion` setting of the sway
+screen is kept here as well, and so is `rumble off`, which is written by
+hand too. Both lines are only there when they differ from the usual. A
+changed setting is written once the buttons have been still for a second,
+because a write to the card can hold a frame up.
 
 **WAV files** go through a parser of our own (`core/wav.cpp`) that accepts
 8, 16, 24 and 32 bit PCM and 32 and 64 bit float, checks every size it reads
@@ -426,9 +532,10 @@ is kept as `pad-sounds.txt.broken` and the pads keep their own sounds.
 
 ## Tests and the tour
 
-- `siu-tests` covers the engine, the file formats, the input handling and
-  the sound library without a network. It has no dependencies and runs in
-  about two seconds: `ctest --preset desktop`.
+- `siu-tests` covers the engine, the file formats, the input handling, the
+  motion sensors, the way sway is played and the sound library without a
+  network. It has no dependencies and runs in about two seconds:
+  `ctest --preset desktop`.
 - The feed for the Switch's audio renderer is tested against a model of that
   renderer (`core/pretend_renderer.h`): with news of every age, with a
   thread that wakes up late or is held up halfway, and with a renderer that
@@ -445,6 +552,12 @@ is kept as `pad-sounds.txt.broken` and the pads keep their own sounds.
 
 ## Desktop specifics
 
+- There are no Joy-Cons, so the mouse can stand in for a hand: with the right
+  or the middle button held, `platform_desktop.cpp` makes up the readings a
+  sensor would deliver while a hand leans and rises, gyro included. The code
+  that follows the hands is the same as on the console. A game controller
+  with motion sensors is read through SDL and turned into the directions the
+  console uses.
 - On Linux the app first lets a copy of itself try to draw with the graphics
   card (`platform_desktop.cpp`). Where the graphics driver cannot start, SDL
   gets no error back: the X library prints `X Error of failed request` and
@@ -464,6 +577,16 @@ is kept as `pad-sounds.txt.broken` and the pads keep their own sounds.
 
 - Buttons and touch are read straight from libnx (`padUpdate`,
   `hidGetTouchScreenStates`). SDL's joystick subsystem is not started.
+- The motion sensors are read from libnx as well. There are three ways to
+  hold the controllers, and each has its own sensor handles: the console
+  with the Joy-Cons on it (one sensor), a controller in one piece (one), and
+  a pair of Joy-Cons held apart (two, the left one first). All are started
+  when the app starts, and every frame the ones that belong to the way the
+  controllers are held right now are read. `hidGetSixAxisSensorStates`
+  returns the newest reading first and numbers them, which is how the app
+  takes each reading once. The motors are driven the same way, with
+  `hidSendVibrationValues`. The log has a line when the controllers change
+  and one when a sensor is found, with the direction it reports as down.
 - Sound is handed to the system's audio renderer directly, 240 frames per
   tick (see [From the engine to the sound card](#from-the-engine-to-the-sound-card)).
   `platform_switch.cpp` sets the renderer up exactly as SDL's audio driver
