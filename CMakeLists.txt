@@ -36,6 +36,7 @@ add_library(siu_core STATIC
     src/core/audio_feed.cpp
     src/core/audio_health.cpp
     src/core/drift.cpp
+    src/core/dsp.cpp
     src/core/engine.cpp
     src/core/files.cpp
     src/core/kits.cpp

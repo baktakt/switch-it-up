@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "core/config.h"
+#include "core/dsp.h"
 
 namespace siu {
 namespace drift {
@@ -55,53 +56,12 @@ int rungNote(int key, int scaleIndex, int octave, int rung) {
 namespace {
 
 using namespace drift;
+using namespace dsp;
 
-constexpr float kTwoPi = 6.28318530717958647692f;
-constexpr float kPi = 3.14159265358979323846f;
-constexpr int kSineSize = 1024;
 constexpr int kHazeLineSize = 8192;  // per line, a power of two
 constexpr int kHazeLengths[4] = {2203, 2687, 3251, 3923};
 constexpr int kDiffuserLengths[3] = {142, 379, 277};
 constexpr float kDiffuserGain = 0.6f;
-
-float gSine[kSineSize + 1];
-
-void buildSineTable() {
-    static bool built = false;
-    if (built) return;
-    for (int i = 0; i <= kSineSize; ++i) gSine[i] = std::sin(kTwoPi * static_cast<float>(i) / kSineSize);
-    built = true;
-}
-
-// A sine of a phase in turns (0..1), from the table.
-inline float sine(float phase) {
-    const float position = phase * kSineSize;
-    const int index = static_cast<int>(position);
-    const float fraction = position - static_cast<float>(index);
-    const int i = index & (kSineSize - 1);
-    return gSine[i] + (gSine[i + 1] - gSine[i]) * fraction;
-}
-
-inline float wrap(float phase) { return phase - std::floor(phase); }
-
-// Removes most of the aliasing of a saw at the wrap point.
-inline float polyBlep(float t, float step) {
-    if (t < step) {
-        t /= step;
-        return t + t - t * t - 1.0f;
-    }
-    if (t > 1.0f - step) {
-        t = (t - 1.0f) / step;
-        return t * t + t + t + 1.0f;
-    }
-    return 0.0f;
-}
-
-inline float saw(float phase, float step) { return 2.0f * phase - 1.0f - polyBlep(phase, step); }
-
-inline float noteToHz(float note) { return 440.0f * std::exp2((note - 69.0f) / 12.0f); }
-
-int clampInt(int value, int low, int high) { return value < low ? low : (value > high ? high : value); }
 
 // The fifth of the scale, or the closest note to it when the scale has none.
 int fifthOf(const Scale& s) {
