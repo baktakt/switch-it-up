@@ -9,25 +9,26 @@ namespace {
 
 using namespace theme;
 
-// Two rows of eight pad strips on the left, four tall group strips on the right.
+// Two rows of eight pad strips on the left, the tall group strips on the right.
 constexpr float kTop = 120.0f;
 constexpr float kBottom = 686.0f;
-constexpr float kPadGap = 10.0f;
-constexpr float kPadArea = 796.0f;
+constexpr float kPadGap = 8.0f;
+constexpr float kPadArea = 712.0f;
 constexpr float kPadWidth = (kPadArea - 7.0f * kPadGap) / 8.0f;
 constexpr float kRowGap = 12.0f;
 constexpr float kPadHeight = (kBottom - kTop - kRowGap) / 2.0f;
-constexpr float kBusLeft = kMargin + kPadArea + 24.0f;
-constexpr float kBusGap = 12.0f;
-constexpr float kBusWidth = (kScreenWidth - kMargin - kBusLeft - 3.0f * kBusGap) / 4.0f;
+constexpr float kBusLeft = kMargin + kPadArea + 20.0f;
+constexpr float kBusGap = 10.0f;
+constexpr float kBusWidth =
+    (kScreenWidth - kMargin - kBusLeft - static_cast<float>(kNumBuses - 1) * kBusGap) / static_cast<float>(kNumBuses);
 constexpr float kNameHeight = 68.0f;  // the top of a pad strip: a tap there plays the pad
 constexpr float kStripRadius = 18.0f;
-constexpr float kKnobWidth = 52.0f;
+constexpr float kKnobWidth = 48.0f;
 constexpr float kKnobHeight = 28.0f;
 constexpr float kPlayVelocity = 0.9f;
 
-const char* const kBusNames[kNumBuses] = {"drums", "drift", "click", "main"};
-const Color kBusColors[kNumBuses] = {kTomato, kPink, kSky, kMint};
+const char* const kBusNames[kNumBuses] = {"drums", "drift", "sway", "click", "main"};
+const Color kBusColors[kNumBuses] = {kTomato, kPink, kLime, kSky, kMint};
 
 bool isBus(int strip) { return strip >= kPadsPerBank; }
 Bus busOf(int strip) { return static_cast<Bus>(strip - kPadsPerBank); }
@@ -73,6 +74,10 @@ int levelAt(const Rect& track, float y) {
 void activate(App& app, int strip) {
     if (isBus(strip) && busOf(strip) == Bus::Drift) {
         app.toggleDrone();
+    } else if (isBus(strip) && busOf(strip) == Bus::Sway) {
+        // A strum over the four reeds in the middle, to set its level by.
+        Sway& sway = app.engine().sway();
+        for (int i = 0; i < sway::kHandSize; ++i) sway.pluck(3 + i, 0.8f, i * kSampleRate / 40);
     } else if (isBus(strip) && busOf(strip) == Bus::Click) {
         app.toggleMetronome();
     } else {
@@ -223,16 +228,18 @@ void MixerScreen::draw(App& app) {
                                 isSelected ? mix(kPaper, accent, 0.35f) : kPaper);
         canvas.text(Font::Label, kTextBody, kBusNames[bus], area.centerX(), area.y + 30.0f, kInk, AlignX::Center);
 
-        // What a press of a shows, for the drone and the metronome.
-        const char* state = nullptr;
-        if (static_cast<Bus>(bus) == Bus::Drift) state = engine.drift().on() ? "drone on" : "drone off";
+        // What a press of a changes, for the drone and the metronome, and the chord sway holds.
+        std::string state;
+        if (static_cast<Bus>(bus) == Bus::Drift) state = engine.drift().on() ? "on" : "off";
+        if (static_cast<Bus>(bus) == Bus::Sway && engine.sway().chordHeld()) state = engine.sway().chordNow().name;
         if (static_cast<Bus>(bus) == Bus::Click) state = engine.metronome() ? "on" : "off";
-        if (state) {
-            canvas.text(Font::Label, kTextSmall, state, area.centerX(), area.y + 62.0f, kInkSoft, AlignX::Center);
+        if (!state.empty()) {
+            canvas.text(Font::Label, kTextSmall, canvas.fitText(Font::Label, kTextSmall, state, area.w - 12.0f),
+                        area.centerX(), area.y + 62.0f, kInkSoft, AlignX::Center);
         }
 
         // The meter: a thin bar to the right of the track.
-        const Rect meter = {track.right() + 20.0f, track.y, 8.0f, track.h};
+        const Rect meter = {track.right() + 20.0f, track.y, 7.0f, track.h};
         canvas.roundRect(meter, 4.0f, kPaperDim);
         const float height = meter.h * meterHeight(busMeter_[bus]);
         if (height > 1.0f) canvas.roundRect({meter.x, meter.bottom() - height, meter.w, height}, 4.0f, color);

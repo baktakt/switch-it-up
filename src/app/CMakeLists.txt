@@ -31,6 +31,8 @@ add_executable(switch-it-up
     sound_bank.cpp
     sound_browser.cpp
     sound_library.cpp
+    sway_player.cpp
+    sway_screen.cpp
     top_bar.cpp
     ${SIU_PLATFORM_SOURCE}
 )

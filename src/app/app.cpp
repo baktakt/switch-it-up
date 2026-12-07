@@ -7,6 +7,7 @@
 
 #include "app/mascot.h"
 #include "app/widgets.h"
+#include "core/dsp.h"
 #include "core/files.h"
 #include "core/log.h"
 #include "core/project.h"
@@ -29,6 +30,9 @@ constexpr size_t kSampleMemoryLimited = 24u * 1024 * 1024;
 // Sounds tried or chosen in the browser stay in memory until the app closes.
 constexpr size_t kBrowserMemoryFull = 96u * 1024 * 1024;
 constexpr size_t kBrowserMemoryLimited = 16u * 1024 * 1024;
+// A console or a controller in two hands is not tilted as far as a Joy-Con in
+// a fist: with a single motion sensor a small movement counts for more.
+constexpr float kSingleSensorReach = 1.5f;
 
 // A corner of the real sound library, for the tour: it runs without a network.
 const char kTourLibrary[] =
@@ -90,6 +94,7 @@ App::App()
       padsScreen_(new PadsScreen),
       sequencerScreen_(new SequencerScreen),
       driftScreen_(new DriftScreen),
+      swayScreen_(new SwayScreen),
       mixerScreen_(new MixerScreen),
       helpOverlay_(new HelpOverlay),
       petPicker_(new PetPicker) {}
@@ -99,6 +104,7 @@ App::~App() {
     delete padsScreen_;
     delete sequencerScreen_;
     delete driftScreen_;
+    delete swayScreen_;
     delete mixerScreen_;
     delete helpOverlay_;
     delete petPicker_;
@@ -213,6 +219,8 @@ bool App::init(const AppOptions& options) {
         logLine("settings loaded, mascot: %s", settings.pet == Pet::Unset ? "not picked yet" : petName(settings.pet));
     }
     ui.pet = settings.pet;
+    ui.motionMode = settings.motion;
+    ui.rumble = settings.rumble;
     if (ui.pet == Pet::Unset) openPetPicker();
 
     if (options_.headless) {
@@ -248,6 +256,7 @@ bool App::init(const AppOptions& options) {
 void App::shutdown() {
     // Keep the beat: write anything that changed since the last save.
     if (ready_ && !options_.headless && projectFingerprint() != savedFingerprint_) saveProject(false);
+    if (ready_ && settingsChanged_) saveSettingsFile();
     if (frames_ > 0) {
         logLine("%ld frames, %ld took longer than %.0f ms, the longest %.0f ms", frames_, slowFrames_,
                 kSlowFrameTime * 1000.0, worstFrame_ * 1000.0);
@@ -259,6 +268,15 @@ void App::shutdown() {
             "were short",
             audio_.bufferFrames(), audioHealth_.lowestShare() * 100.0, audioHealth_.shortWindows(),
             audioHealth_.windows());
+    }
+    // How the motion sensors did, for whoever looks into a controller that plays the wrong way round.
+    for (int sensor = 0; sensor < kNumMotionSensors; ++sensor) {
+        const Motion& motion = motion_[sensor];
+        if (!motion.agreementKnown()) continue;
+        logLine("motion: sensor %d (%s), setting %s, the gyro agrees with the pull of the earth by %.2f and is %s",
+                sensor, sensor == 0 ? "left joy-con" : "right joy-con, controller or console",
+                motionModeName(ui.motionMode), static_cast<double>(motion.agreement()),
+                motion.gyroUse() > 0 ? "used as it is" : (motion.gyroUse() < 0 ? "used turned around" : "left out"));
     }
     logLine(ready_ ? "leaving" : "leaving: the app could not start");
     ready_ = false;
@@ -475,8 +493,11 @@ void App::saveSettingsFile() {
     if (options_.headless) return;
     Settings settings;
     settings.pet = ui.pet;
+    settings.motion = ui.motionMode;
+    settings.rumble = ui.rumble;
     settings.audioBuffer = audioBufferKept_;
     settings.audioBuffered = audioBuffered_;
+    settingsChanged_ = false;
     const bool ok = makeDirectories(dataDir_.substr(0, dataDir_.size() - 1)) && saveSettings(settings, settingsPath_);
     if (!ok) logLine("could not save %s", settingsPath_.c_str());
 }
@@ -507,13 +528,20 @@ void App::update(double dt) {
 
     ui.shift = input_.held(Button::ZL);
     ui.erasing = input_.held(Button::ZL | Button::ZR);
-    ui.recordArmed = ui.recordLatch || (input_.held(Button::ZR) && !ui.shift);
+    // Zr arms record, except on sway: there it is the hand that hushes the reeds.
+    ui.recordArmed = ui.recordLatch || (input_.held(Button::ZR) && !ui.shift && ui.module != Module::Sway);
     if (soundBrowserOpen()) ui.recordArmed = false;  // trying sounds must not write hits into the beat
     for (PadVisual& pad : ui.pads) pad.pressed = false;
     pollLibrary();
+    updateMotion(dt);
 
+    swayHasButtons_ = false;
     handleButtons(dt);
     handleTouches(dt);
+    // A panel or another screen has the buttons now: sway lets go of what they held.
+    if (swayHadButtons_ && !swayHasButtons_) swayPlayer_.rest(engine_.sway());
+    swayHadButtons_ = swayHasButtons_;
+    feelSway();
 
     const bool recording = ui.recordArmed && engine_.playing();
     updateTakeUndo(recording, dt);
@@ -562,26 +590,29 @@ void App::handleButtons(double dt) {
         if (ui.shift) {
             undo();
         } else {
-            // Round the four screens: pads, sequencer, drift, mixer.
+            // Round the five screens: pads, sequencer, drift, sway, mixer.
             switch (ui.module) {
                 case Module::Pads: setModule(Module::Sequencer); break;
                 case Module::Sequencer: setModule(Module::Drift); break;
-                case Module::Drift: setModule(Module::Mixer); break;
+                case Module::Drift: setModule(Module::Sway); break;
+                case Module::Sway: setModule(Module::Mixer); break;
                 case Module::Mixer: setModule(Module::Pads); break;
             }
         }
     }
+    // On sway l and r play: l reaches the second row of chords and r strums. Its reeds know no banks.
+    const bool playsSway = ui.module == Module::Sway;
     if (input_.pressed(Button::L)) {
         if (ui.shift) {
             changePattern(-1);
-        } else {
+        } else if (!playsSway) {
             setBank(ui.bank - 1);
         }
     }
     if (input_.pressed(Button::R)) {
         if (ui.shift) {
             changePattern(1);
-        } else {
+        } else if (!playsSway) {
             setBank(ui.bank + 1);
         }
     }
@@ -601,10 +632,11 @@ void App::handleButtons(double dt) {
         engine_.setSwing(static_cast<float>(next) / 100.0f);
         toast("swing " + std::to_string(next) + "%");
     }
-    // The plain click opens the sound browser for the selected pad. Not where no pad is selected: on drift, and in
-    // the mixer while a group fader is picked. Not with ZR held either: that is the record button, and the browser
-    // stays shut while it is down.
-    const bool padSelected = ui.module != Module::Drift && !(ui.module == Module::Mixer && ui.mixerBus >= 0);
+    // The plain click opens the sound browser for the selected pad. Not where no pad is selected: on drift, on
+    // sway (where the click tells the motion sensors where the middle is), and in the mixer while a group fader
+    // is picked. Not with ZR held either: that is the record button, and the browser stays shut while it is down.
+    const bool padSelected =
+        ui.module != Module::Drift && ui.module != Module::Sway && !(ui.module == Module::Mixer && ui.mixerBus >= 0);
     if (input_.pressed(Button::StickR) && !ui.shift && !input_.held(Button::ZR) && padSelected) {
         openSoundBrowser(ui.selectedPad);
     }
@@ -627,6 +659,8 @@ void App::handleTouches(double dt) {
                 sequencerScreen_->claim(*this, touch);
             } else if (ui.module == Module::Drift) {
                 driftScreen_->claim(*this, touch);
+            } else if (ui.module == Module::Sway) {
+                swayScreen_->claim(*this, touch);
             } else {
                 mixerScreen_->claim(*this, touch);
             }
@@ -646,8 +680,93 @@ void App::handleTouches(double dt) {
         sequencerScreen_->update(*this, dt);
     } else if (ui.module == Module::Drift) {
         driftScreen_->update(*this, dt);
+    } else if (ui.module == Module::Sway) {
+        swayScreen_->update(*this, dt);
     } else {
         mixerScreen_->update(*this, dt);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Motion
+// ---------------------------------------------------------------------------
+
+// Follows the hands on every screen, so that sway knows where they are the
+// moment it opens.
+void App::updateMotion(double dt) {
+    for (int sensor = 0; sensor < kNumMotionSensors; ++sensor) {
+        motion_[sensor].update(input_.motion(sensor), dt);
+        const bool present = motion_[sensor].present();
+        // A few lines for the log, and no more: a controller with a weak battery comes and goes all day.
+        if (present != sensorSeen_[sensor] && sensorNotes_ < 12) {
+            ++sensorNotes_;
+            const char* where = sensor == 0 ? "left joy-con" : "right joy-con, the controller or the console";
+            if (present) {
+                const Motion::Vector down = motion_[sensor].restDown();
+                logLine("motion: the sensor in the %s is there, at rest down is (%.2f, %.2f, %.2f)", where,
+                        static_cast<double>(down.x), static_cast<double>(down.y), static_cast<double>(down.z));
+            } else {
+                logLine("motion: the sensor in the %s is gone", where);
+            }
+        }
+        sensorSeen_[sensor] = present;
+    }
+}
+
+void App::readHands(HandMotion& left, HandMotion& right) const {
+    left = HandMotion();
+    right = HandMotion();
+    if (motion_[0].present() && motion_[1].present()) {
+        left = handMotion(motion_[0], ui.motionMode);
+        right = handMotion(motion_[1], ui.motionMode);
+    } else if (motion_[0].present() || motion_[1].present()) {
+        // One sensor, whichever it is: it plays what the right hand plays.
+        right = handMotion(motion_[motion_[1].present() ? 1 : 0], ui.motionMode, kSingleSensorReach);
+    }
+}
+
+bool App::motionFound() const { return motion_[0].present() || motion_[1].present(); }
+
+bool App::swayTakesButtons() {
+    swayHasButtons_ = true;
+    return !swayHadButtons_;
+}
+
+void App::centerMotion(bool announce) {
+    for (Motion& motion : motion_) motion.center();
+    if (!announce) return;
+    if (ui.motionMode == MotionMode::Off) {
+        toast("motion is off", 1.4f);
+    } else {
+        toast(motionFound() ? "motion: this is the middle now" : "no motion sensor found", 1.6f);
+    }
+}
+
+void App::changeMotionMode(int direction) {
+    const int next =
+        ((static_cast<int>(ui.motionMode) + direction) % kNumMotionModes + kNumMotionModes) % kNumMotionModes;
+    ui.motionMode = static_cast<MotionMode>(next);
+    settingsChanged_ = true;  // written once the hands are still, see updateAutosave()
+}
+
+// A note plucked by hand is felt in the hand that plucked it, at its own
+// pitch, and a chord as a soft knock in the other hand.
+void App::feelSway() {
+    const SwayPlayer::Plucked plucked = swayPlayer_.takePlucked();
+    const bool chordPressed = swayPlayer_.takeChordPressed();
+    if (!ui.rumble || options_.headless) return;
+    const Sway& sway = engine_.sway();
+    const sway::Chord chord = sway.chordNow();
+    if (plucked.any) {
+        const int note = sway::stringNote(chord, engine_.drift().key(), sway.octave(), plucked.string);
+        platform::buzz(1, 0.25f + 0.5f * plucked.velocity, dsp::noteToHz(static_cast<float>(note)));
+    }
+    if (chordPressed && chord.count > 0) {
+        platform::buzz(0, 0.4f, dsp::noteToHz(48.0f + static_cast<float>(chord.tones[0])));
+    }
+    // The motors sit next to the sensors: their buzz must not read as a shake of the hand.
+    if (plucked.any || chordPressed) {
+        for (Motion& motion : motion_) motion.hush(0.22f);
     }
 }
 
@@ -675,6 +794,19 @@ void App::updateAnimations(double dt) {
         }
         visual.flash = approach(visual.flash, 0.0f, 9.0f, dt);
         visual.press = approach(visual.press, visual.pressed ? 1.0f : 0.0f, 40.0f, dt);
+    }
+
+    // It listens to the reeds as well: ears up, and a look at the one that rang.
+    const Sway& sway = engine_.sway();
+    for (int reed = 0; reed < sway::kNumStrings; ++reed) {
+        const uint32_t triggers = sway.stringTriggerCount(reed);
+        if (triggers == seenReeds_[reed]) continue;
+        seenReeds_[reed] = triggers;
+        mascot.perk = 1.0f;
+        mascot.wag = 0.5f;
+        mascot.squash = std::max(mascot.squash, 0.3f + 0.5f * sway.stringTriggerVelocity(reed));
+        mascot.lookX = (static_cast<float>(reed) - 4.5f) / 4.5f;
+        mascot.lookY = 0.7f;
     }
 
     mascot.squash = approach(mascot.squash, 0.0f, 10.0f, dt);
@@ -719,6 +851,10 @@ uint32_t App::projectFingerprint() const {
                                  drift.level(),      drift.tone(),    drift.motion(), drift.fireflies(),
                                  drift.wander(),     drift.sparkle(), drift.haze()};
     for (int value : driftSettings) add(static_cast<uint32_t>(value + 16));
+    const Sway& sway = engine_.sway();
+    const int swaySettings[] = {sway.octave(), sway.shape(), sway.chordSound(), sway.chordLevel(), sway.noteSound(),
+                                sway.tone(),   sway.echo(),  sway.arp(),        sway.pace()};
+    for (int value : swaySettings) add(static_cast<uint32_t>(value + 16));
     for (int pad = 0; pad < kNumPads; ++pad) add(static_cast<uint32_t>(engine_.padLevel(pad)));
     for (int bus = 0; bus < kNumBuses; ++bus) add(static_cast<uint32_t>(engine_.busLevel(static_cast<Bus>(bus))));
     return hash;
@@ -731,6 +867,7 @@ void App::updateAutosave(double dt) {
     sinceEdit_ += dt;
     if (sinceAutosaveCheck_ < 1.0) return;
     sinceAutosaveCheck_ = 0.0;
+    if (settingsChanged_ && input_.idleTime() > 1.0) saveSettingsFile();
 
     const uint32_t fingerprint = projectFingerprint();
     if (fingerprint != lastFingerprint_) {
@@ -780,7 +917,11 @@ void App::setBank(int bank) {
     toast(std::string("bank ") + static_cast<char>('a' + bank) + ": " + sounds_.bankName(bank), 1.4f);
 }
 
-void App::setModule(Module module) { ui.module = module; }
+void App::setModule(Module module) {
+    // Sway starts from the way the controllers are held when it opens.
+    if (module == Module::Sway && ui.module != Module::Sway) centerMotion(false);
+    ui.module = module;
+}
 
 void App::changeTempo(int delta) {
     const int bpm = static_cast<int>(std::lround(engine_.tempo())) + delta;
@@ -1051,6 +1192,8 @@ void App::draw() {
         sequencerScreen_->draw(*this);
     } else if (ui.module == Module::Drift) {
         driftScreen_->draw(*this);
+    } else if (ui.module == Module::Sway) {
+        swayScreen_->draw(*this);
     } else {
         mixerScreen_->draw(*this);
     }
@@ -1103,6 +1246,18 @@ void App::runTour() {
         raw.touches[0].x = x;
         raw.touches[0].y = y;
         return raw;
+    };
+
+    // Made-up hands: what a motion sensor reports while its controller is leaned and raised, in radians.
+    const auto tilt = [](RawInput& raw, int sensor, float lean, float raise) {
+        MotionInput& motion = raw.motion[sensor];
+        motion.present = true;
+        motion.count = 3;
+        for (int i = 0; i < motion.count; ++i) {
+            motion.samples[i].accel[0] = std::sin(lean) * std::cos(raise);
+            motion.samples[i].accel[1] = -std::sin(raise);
+            motion.samples[i].accel[2] = -std::cos(lean) * std::cos(raise);
+        }
     };
 
     makeDirectories(options_.screenshotDir);
@@ -1228,8 +1383,50 @@ void App::runTour() {
     shot("14-drift-help");
     ui.helpOpen = false;
 
-    // The mixer: the beat plays under the drone, a finger pulls the hats down.
-    press(Button::Minus);  // drift -> mixer
+    // The instrument, in the key of the drone. First the way it opens.
+    press(Button::Minus);  // drift -> sway
+    advance(40, idle);
+    shot("14a-sway");
+
+    // A Joy-Con in each hand. The left thumb holds a chord and that hand is raised
+    // a little, the right hand leans along the reeds with r held: a strum.
+    RawInput hands;
+    tilt(hands, 0, 0.0f, 0.0f);
+    tilt(hands, 1, 0.0f, 0.0f);
+    advance(30, hands);  // long enough for the sensors to find their rest position
+    hands.buttons = Button::Left;
+    tilt(hands, 0, 0.15f, 0.25f);
+    tilt(hands, 1, -0.5f, 0.1f);
+    advance(50, hands);
+    hands.buttons = Button::Left | Button::R;
+    for (int i = 0; i <= 24; ++i) {
+        tilt(hands, 1, -0.5f + 0.04f * static_cast<float>(i), 0.1f + 0.012f * static_cast<float>(i));
+        advance(2, hands);
+    }
+    shot("14b-sway-playing");
+    hands.buttons = 0;
+    advance(10, hands);
+
+    // The chord holds itself, and the arp plucks it in time with the beat while a control is picked with zl.
+    press(Button::A, Button::ZL);  // hold on
+    press(Button::Up);             // this chord stays
+    // Down to the arp, and on with it.
+    for (int i = 0; i < 5; ++i) press(Button::Down, Button::ZL);
+    press(Button::X, Button::ZL);
+    press(Button::Plus);  // play
+    tilt(hands, 0, -0.2f, 0.1f);
+    tilt(hands, 1, 0.3f, 0.3f);
+    advance(96, hands);
+    shot("14c-sway-arp");
+
+    ui.helpOpen = true;
+    advance(30, idle);
+    shot("14d-sway-help");
+    ui.helpOpen = false;
+    press(Button::Plus);  // stop: the chord and its arp play on
+
+    // The mixer: the beat plays under the drone and the chord, a finger pulls the hats down.
+    press(Button::Minus);  // sway -> mixer
     engine_.setPadLevel(4, 9);
     engine_.setPadLevel(12, 6);
     engine_.setBusLevel(Bus::Drift, 5);
@@ -1250,6 +1447,9 @@ void App::runTour() {
     ui.helpOpen = false;
     if (engine_.playing()) press(Button::Plus);
     engine_.drift().setOn(false);
+    swayPlayer_.setHold(engine_.sway(), false);
+    engine_.sway().releaseChord();
+    engine_.sway().setArp(0);
     ui.recordLatch = false;
     setModule(Module::Pads);
     ui.pet = Pet::Unset;

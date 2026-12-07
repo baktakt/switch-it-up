@@ -230,7 +230,7 @@ void Engine::render(float* out, int frames) {
     const double stepsPerFrame = static_cast<double>(tempo_.load()) * 4.0 / (60.0 * kSampleRate);
     const double swing = swing_.load();
 
-    float drumsPeak = 0.0f, clickPeak = 0.0f, driftPeak = 0.0f;
+    float drumsPeak = 0.0f, clickPeak = 0.0f, driftPeak = 0.0f, swayPeak = 0.0f;
     int done = 0;
     while (done < frames) {
         int count = std::min(frames - done, kChunk);
@@ -251,6 +251,10 @@ void Engine::render(float* out, int frames) {
         std::fill(busScratch_, busScratch_ + samples, 0.0f);
         mixClick(busScratch_, count);
         addBus(Bus::Click, target, busScratch_, count, clickPeak);
+        // Sway is rendered here, between two steps, so its arpeggio starts on the sample too.
+        std::fill(busScratch_, busScratch_ + samples, 0.0f);
+        sway_.render(busScratch_, count, stepsPerFrame, swing, playing_);
+        addBus(Bus::Sway, target, busScratch_, count, swayPeak);
         if (playing_) position_ += count * stepsPerFrame;
         done += count;
     }
@@ -264,6 +268,7 @@ void Engine::render(float* out, int frames) {
     busPeaks_[static_cast<int>(Bus::Drums)].store(drumsPeak, std::memory_order_relaxed);
     busPeaks_[static_cast<int>(Bus::Click)].store(clickPeak, std::memory_order_relaxed);
     busPeaks_[static_cast<int>(Bus::Drift)].store(driftPeak, std::memory_order_relaxed);
+    busPeaks_[static_cast<int>(Bus::Sway)].store(swayPeak, std::memory_order_relaxed);
     applyMaster(out, frames);
 
     int active = 0;
@@ -329,6 +334,7 @@ void Engine::fireStep() {
         if (step.on()) startVoice(pad, step.velocity / 127.0f, step.pitch);
     }
     if (index % 4 == 0 && metronome_.load()) startClick(index == 0);
+    sway_.step(index);
 
     currentStep_.store(index);
     nextStep_ = index + 1;

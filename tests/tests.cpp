@@ -17,6 +17,7 @@
 #include "app/motion.h"
 #include "app/pet_sprites.h"
 #include "app/sound_library.h"
+#include "app/sway_player.h"
 #include "core/audio_feed.h"
 #include "core/audio_health.h"
 #include "core/drift.h"
@@ -2546,6 +2547,907 @@ void testDriftInProject() {
     CHECK_EQ(third->drift().octave(), siu::drift::kMinOctave);
 }
 
+// ---- Sway: chords and reeds ------------------------------------------------------------
+
+bool chordIs(const siu::sway::Chord& chord, const char* name) { return std::strcmp(chord.name, name) == 0; }
+
+void testSwayChords() {
+    using namespace siu::sway;
+    // c major: the four main chords, then a shade of each
+    const char* const major[kNumChords] = {"c", "f", "am", "g", "csus2", "dm", "em", "bdim"};
+    for (int slot = 0; slot < kNumChords; ++slot) CHECK(chordIs(chord(0, 0, 0, slot), major[slot]));
+    const Chord c = chord(0, 0, 0, 0);
+    CHECK_EQ(c.count, 3);
+    CHECK_EQ(c.tones[0], 0);
+    CHECK_EQ(c.tones[1], 4);
+    CHECK_EQ(c.tones[2], 7);
+    // rich chords have a seventh, all eight of them, and open chords have no third
+    const char* const rich[kNumChords] = {"cmaj7", "fmaj7", "am7", "g7", "cmaj7sus2", "dm7", "em7", "bm7b5"};
+    for (int slot = 0; slot < kNumChords; ++slot) CHECK(chordIs(chord(0, 0, 1, slot), rich[slot]));
+    CHECK_EQ(chord(0, 0, 1, 3).count, 4);
+    CHECK(chordIs(chord(9, 1, 1, 4), "a7sus2"));
+    CHECK(chordIs(chord(0, 6, 1, 4), "c6sus2"));  // five notes have no seventh: the sixth takes its place
+    CHECK(chordIs(chord(0, 7, 1, 4), "c7sus4"));
+    const char* const open[kNumChords] = {"csus2", "fsus2", "asus2", "gsus2", "c", "dsus2", "esus4", "b7sus4"};
+    for (int slot = 0; slot < kNumChords; ++slot) CHECK(chordIs(chord(0, 0, 2, slot), open[slot]));
+    // a minor, and a key with a sharp in its name
+    const char* const minor[kNumChords] = {"am", "f", "c", "g", "asus2", "dm", "em", "bdim"};
+    for (int slot = 0; slot < kNumChords; ++slot) CHECK(chordIs(chord(9, 1, 0, slot), minor[slot]));
+    CHECK(chordIs(chord(6, 0, 1, 7), "fm7b5"));  // f# major: the chord on e#, which this app spells f
+    CHECK(chordIs(chord(6, 0, 0, 1), "b"));
+    CHECK(chordIs(chord(1, 2, 0, 0), "c#m"));  // c# dorian
+    // five notes are not enough for a chord on every note: some have no third, one is c with e under it
+    const char* const penta[kNumChords] = {"c", "dsus2", "am", "gsus2", "csus2", "dsus4", "c/e", "gsus4"};
+    for (int slot = 0; slot < kNumChords; ++slot) CHECK(chordIs(chord(0, 6, 0, slot), penta[slot]));
+    CHECK(chordIs(chord(0, 6, 1, 6), "cadd9/e"));
+    CHECK(chordIs(chord(0, 6, 1, 0), "c6"));
+    const char* const pentaMinor[kNumChords] = {"am", "dsus2", "c", "gsus2", "asus4", "dsus4", "c/e", "gsus4"};
+    for (int slot = 0; slot < kNumChords; ++slot) CHECK(chordIs(chord(9, 7, 0, slot), pentaMinor[slot]));
+
+    // In every key, scale and shape: only notes of the scale, three or four
+    // different ones, a name for each chord and no name twice.
+    bool inScale = true, counts = true, named = true, distinct = true, different = true;
+    for (int scaleIndex = 0; scaleIndex < siu::drift::kNumScales; ++scaleIndex) {
+        const siu::drift::Scale& s = siu::drift::scale(scaleIndex);
+        for (int key = 0; key < 12; ++key) {
+            for (int shape = 0; shape < kNumShapes; ++shape) {
+                Chord chords[kNumChords];
+                for (int slot = 0; slot < kNumChords; ++slot) {
+                    const Chord now = chord(key, scaleIndex, shape, slot);
+                    chords[slot] = now;
+                    counts = counts && now.count == (shape == 1 ? 4 : 3);
+                    named = named && now.name[0] != '\0' && std::strchr(now.name, '?') == nullptr;
+                    for (int i = 0; i < now.count; ++i) {
+                        const int pitchClass = ((now.tones[i] - key) % 12 + 12) % 12;
+                        bool found = false;
+                        for (int n = 0; n < s.count; ++n) found = found || s.semitones[n] == pitchClass;
+                        inScale = inScale && found && now.tones[i] >= 0 && now.tones[i] < 12;
+                        for (int other = 0; other < i; ++other)
+                            different = different && now.tones[other] != now.tones[i];
+                    }
+                    for (int other = 0; other < slot; ++other) {
+                        distinct = distinct && std::strcmp(chords[other].name, now.name) != 0;
+                    }
+                }
+            }
+        }
+    }
+    CHECK(inScale);
+    CHECK(counts);
+    CHECK(named);
+    CHECK(distinct);
+    CHECK(different);
+    // Odd numbers are clamped instead of read from outside the tables
+    CHECK(chordIs(chord(0, 99, 99, 99), chord(0, siu::drift::kNumScales - 1, kNumShapes - 1, kNumChords - 1).name));
+    CHECK(chordIs(chord(0, -3, -3, -3), "c"));
+    CHECK(std::strcmp(shapeName(1), "rich") == 0);
+    CHECK(std::strcmp(chordSoundName(99), "glass") == 0);
+    CHECK(std::strcmp(noteSoundName(0), "harp") == 0);
+    CHECK(std::strcmp(arpName(3), "bounce") == 0);
+    CHECK(std::strcmp(paceName(-1), "4th") == 0);
+}
+
+void testSwayStrings() {
+    using namespace siu::sway;
+    // The reeds are the notes of the chord from the key note upwards
+    const Chord c = chord(0, 0, 0, 0);
+    const int cNotes[kNumStrings] = {48, 52, 55, 60, 64, 67, 72, 76, 79, 84};
+    for (int string = 0; string < kNumStrings; ++string) CHECK_EQ(stringNote(c, 0, 0, string), cNotes[string]);
+    const Chord f = chord(0, 0, 0, 1);
+    const int fNotes[kNumStrings] = {48, 53, 57, 60, 65, 69, 72, 77, 81, 84};
+    for (int string = 0; string < kNumStrings; ++string) CHECK_EQ(stringNote(f, 0, 0, string), fNotes[string]);
+    const Chord cmaj7 = chord(0, 0, 1, 0);
+    const int richNotes[kNumStrings] = {48, 52, 55, 59, 60, 64, 67, 71, 72, 76};
+    for (int string = 0; string < kNumStrings; ++string) CHECK_EQ(stringNote(cmaj7, 0, 0, string), richNotes[string]);
+    CHECK_EQ(stringNote(c, 0, -1, 0), 36);
+    CHECK_EQ(stringNote(c, 9, 1, 0), 72);   // key of a: c is the lowest note of the chord above the key note
+    CHECK_EQ(stringNote(c, 0, 0, -4), 48);  // out of range reeds are clamped
+    CHECK_EQ(stringNote(c, 0, 0, 99), 84);
+    CHECK(stringIsRoot(c, 0, 0, 0));
+    CHECK(!stringIsRoot(c, 0, 0, 1));
+    CHECK(stringIsRoot(c, 0, 0, 3));
+    CHECK(!stringIsRoot(f, 0, 0, 0));
+    CHECK(stringIsRoot(f, 0, 0, 1));
+
+    // A reed stays near where it was when the chord changes: that is what
+    // makes a strum over a chord change sound like one instrument. Open
+    // chords are wide, so there a reed moves a little further.
+    int furthest[kNumShapes] = {};
+    bool rising = true;
+    for (int scaleIndex = 0; scaleIndex < siu::drift::kNumScales; ++scaleIndex) {
+        for (int shape = 0; shape < kNumShapes; ++shape) {
+            for (int from = 0; from < kNumChords; ++from) {
+                const Chord a = chord(4, scaleIndex, shape, from);
+                for (int string = 1; string < kNumStrings; ++string) {
+                    rising = rising && stringNote(a, 4, 0, string) > stringNote(a, 4, 0, string - 1);
+                }
+                for (int to = 0; to < kNumChords; ++to) {
+                    const Chord b = chord(4, scaleIndex, shape, to);
+                    for (int string = 0; string < kNumStrings; ++string) {
+                        furthest[shape] = std::max(furthest[shape],
+                                                   std::abs(stringNote(a, 4, 0, string) - stringNote(b, 4, 0, string)));
+                    }
+                }
+            }
+        }
+    }
+    CHECK(rising);
+    CHECK(furthest[0] <= 5);
+    CHECK(furthest[1] <= 5);
+    CHECK(furthest[2] <= 7);
+
+    // The chord itself: a bass note close to the key note, the chord above it
+    int notes[kMaxPadNotes] = {};
+    CHECK_EQ(padNotes(c, 0, 0, 0, notes), 4);
+    CHECK_EQ(notes[0], 48);
+    CHECK_EQ(notes[1], 60);
+    CHECK_EQ(notes[2], 64);
+    CHECK_EQ(notes[3], 55);
+    CHECK_EQ(padNotes(chord(0, 0, 0, 3), 0, 0, 0, notes), 4);  // g: the bass goes down, not up
+    CHECK_EQ(notes[0], 43);
+    // Lifted, the chord climbs through its inversions, a note at a time
+    CHECK_EQ(padNotes(c, 0, 0, 2, notes), 4);
+    CHECK_EQ(notes[3], 67);
+    CHECK_EQ(padNotes(c, 0, 0, 12, notes), 4);
+    CHECK_EQ(notes[1], 72);
+    CHECK_EQ(padNotes(c, 0, 0, -12, notes), 3);  // at the bottom the root is the bass note itself
+    CHECK_EQ(padNotes(cmaj7, 0, 0, 0, notes), 5);
+    CHECK_EQ(padNotes(c, 0, 0, 99, notes), 4);  // clamped
+    CHECK_EQ(notes[1], 72);
+}
+
+// Renders `frames` frames in blocks of 512 and keeps them.
+std::vector<float> capture(Engine& engine, int frames) {
+    std::vector<float> out(static_cast<size_t>(frames) * 2);
+    for (int done = 0; done < frames; done += 512) {
+        engine.render(out.data() + static_cast<size_t>(done) * 2, std::min(512, frames - done));
+    }
+    return out;
+}
+
+double midiHertz(int note) { return 440.0 * std::pow(2.0, (note - 69) / 12.0); }
+
+// How much of one pitch there is in a stretch of stereo audio.
+double toneLevel(const std::vector<float>& audio, double hertz) {
+    double real = 0.0, imaginary = 0.0;
+    const size_t frames = audio.size() / 2;
+    for (size_t i = 0; i < frames; ++i) {
+        const double phase = 2.0 * 3.14159265358979323846 * hertz * static_cast<double>(i) / siu::kSampleRate;
+        const double value = audio[2 * i] + audio[2 * i + 1];
+        real += value * std::cos(phase);
+        imaginary += value * std::sin(phase);
+    }
+    return std::sqrt(real * real + imaginary * imaginary) / static_cast<double>(frames);
+}
+
+// The same for a note of the chord: its two waves are a little apart in pitch
+// and drift in and out of step, so look a little to both sides as well.
+double noteLevel(const std::vector<float>& audio, int note) {
+    double sum = 0.0;
+    for (int offset = -2; offset <= 2; ++offset) {
+        const double level = toneLevel(audio, midiHertz(note) * (1.0 + 0.002 * offset));
+        sum += level * level;
+    }
+    return std::sqrt(sum);
+}
+
+double energy(const std::vector<float>& audio, int from, int to, int channel) {
+    double sum = 0.0;
+    for (int i = from; i < to; ++i) {
+        const double value = audio[static_cast<size_t>(2 * i + channel)];
+        sum += value * value;
+    }
+    return sum;
+}
+
+void testSwaySettings() {
+    auto engine = std::make_unique<Engine>();
+    siu::Sway& sway = engine->sway();
+    CHECK(!sway.chordHeld());  // quiet until asked
+    sway.setOctave(7);
+    CHECK_EQ(sway.octave(), siu::sway::kMaxOctave);
+    sway.setChordLevel(-2);
+    CHECK_EQ(sway.chordLevel(), 0);
+    sway.setTone(55);
+    CHECK_EQ(sway.tone(), siu::sway::kMaxLevel);
+    sway.setEcho(-1);
+    CHECK_EQ(sway.echo(), 0);
+    // The named settings go round in a circle
+    sway.setShape(siu::sway::kNumShapes);
+    CHECK_EQ(sway.shape(), 0);
+    sway.setChordSound(-1);
+    CHECK_EQ(sway.chordSound(), siu::sway::kNumChordSounds - 1);
+    sway.setNoteSound(siu::sway::kNumNoteSounds + 1);
+    CHECK_EQ(sway.noteSound(), 1);
+    sway.setArp(-1);
+    CHECK_EQ(sway.arp(), siu::sway::kNumArps - 1);
+    sway.setPace(siu::sway::kNumPaces);
+    CHECK_EQ(sway.pace(), 0);
+    sway.setHandStart(99);
+    CHECK_EQ(sway.handStart(), siu::sway::kNumStrings - siu::sway::kHandSize);
+    sway.setHandStart(-1);
+    CHECK_EQ(sway.handStart(), 0);
+
+    // The chord follows drift's key and scale
+    engine->drift().setKey(9);
+    engine->drift().setScale(1);
+    sway.setShape(0);
+    sway.holdChord(2);
+    CHECK(sway.chordHeld());
+    CHECK_EQ(sway.chordSlot(), 2);
+    CHECK(chordIs(sway.chordNow(), "c"));
+    sway.holdChord(-1);  // no such chord: nothing changes
+    sway.holdChord(siu::sway::kNumChords);
+    CHECK_EQ(sway.chordSlot(), 2);
+    sway.releaseChord();
+    CHECK(!sway.chordHeld());
+    CHECK_EQ(sway.chordSlot(), 2);  // the reeds stay tuned to it
+
+    // Bad notes and bad numbers are ignored instead of reaching the audio thread
+    sway.pluck(-1, 1.0f);
+    sway.pluck(siu::sway::kNumStrings, 1.0f);
+    sway.pluck(0, std::nanf(""));
+    sway.setBloom(std::nanf(""), std::numeric_limits<float>::infinity());
+    sway.setLift(std::nanf(""));
+    sway.setShimmer(std::nanf(""));
+    const Levels levels = renderSeconds(*engine, 0.2f);
+    CHECK(levels.peak == 0.0f);
+    CHECK(levels.finite);
+}
+
+void testSwayPluck() {
+    // Every note sound plays the note of its reed, in tune
+    for (int sound = 0; sound < siu::sway::kNumNoteSounds; ++sound) {
+        auto engine = std::make_unique<Engine>();
+        siu::Sway& sway = engine->sway();
+        engine->drift().setKey(0);
+        engine->drift().setScale(0);
+        sway.setNoteSound(sound);
+        sway.setEcho(0);
+        CHECK_EQ(sway.stringTriggerCount(6), 0u);
+        sway.pluck(6, 0.8f);  // c5 in the chord of c
+        const std::vector<float> audio = capture(*engine, siu::kSampleRate / 2);
+        CHECK_EQ(sway.stringTriggerCount(6), 1u);
+        CHECK(std::fabs(sway.stringTriggerVelocity(6) - 0.8f) < 1e-6f);
+        const double note = toneLevel(audio, midiHertz(72));
+        CHECK(note > 0.002);
+        CHECK(note > 8.0 * toneLevel(audio, midiHertz(71)));
+        CHECK(note > 8.0 * toneLevel(audio, midiHertz(73)));
+        CHECK(engine->busPeak(siu::Bus::Sway) > 0.0f);
+        float peak = 0.0f;
+        bool finite = true;
+        for (float value : audio) {
+            peak = std::max(peak, std::fabs(value));
+            finite = finite && std::isfinite(value);
+        }
+        CHECK(finite);
+        CHECK(peak > 0.02f);
+        CHECK(peak < 0.7f);
+        // It rings out and then the engine is silent again, to the last bit
+        renderSeconds(*engine, 20.0f);
+        CHECK(renderSeconds(*engine, 0.1f).peak == 0.0f);
+    }
+
+    // A harder pluck is louder, and the lowest and highest notes there are stay sane
+    auto engine = std::make_unique<Engine>();
+    siu::Sway& sway = engine->sway();
+    sway.setEcho(0);
+    sway.pluck(4, 0.3f);
+    const Levels soft = renderSeconds(*engine, 0.3f);
+    renderSeconds(*engine, 20.0f);
+    sway.pluck(4, 1.0f);
+    const Levels hard = renderSeconds(*engine, 0.3f);
+    CHECK(hard.rms > 2.0 * soft.rms);
+    for (int sound = 0; sound < siu::sway::kNumNoteSounds; ++sound) {
+        sway.setNoteSound(sound);
+        engine->drift().setKey(0);
+        sway.setOctave(siu::sway::kMinOctave);
+        sway.pluck(0, 1.0f);
+        const Levels low = renderSeconds(*engine, 0.5f);
+        engine->drift().setKey(11);
+        sway.setOctave(siu::sway::kMaxOctave);
+        sway.pluck(siu::sway::kNumStrings - 1, 1.0f);
+        const Levels high = renderSeconds(*engine, 0.5f);
+        CHECK(low.finite && high.finite);
+        CHECK(low.peak > 0.01f && low.peak < 0.92f);
+        CHECK(high.peak > 0.005f && high.peak < 0.92f);
+    }
+
+    // A strum sends its notes at once and spreads them out itself
+    auto strummer = std::make_unique<Engine>();
+    strummer->sway().setEcho(0);
+    strummer->sway().pluck(2, 0.8f, 0);
+    strummer->sway().pluck(3, 0.8f, 960);  // 20 ms later
+    renderFrames(*strummer, 480);
+    CHECK_EQ(strummer->sway().stringTriggerCount(2), 1u);
+    CHECK_EQ(strummer->sway().stringTriggerCount(3), 0u);
+    renderFrames(*strummer, 600);
+    CHECK_EQ(strummer->sway().stringTriggerCount(3), 1u);
+    // More notes at once than there are voices: nothing breaks
+    for (int round = 0; round < 6; ++round) {
+        for (int string = 0; string < siu::sway::kNumStrings; ++string) strummer->sway().pluck(string, 1.0f);
+        const Levels levels = renderSeconds(*strummer, 0.05f);
+        CHECK(levels.finite);
+        CHECK(levels.peak <= 0.92f + 1e-4f);
+    }
+}
+
+void testSwayChordPad() {
+    for (int sound = 0; sound < siu::sway::kNumChordSounds; ++sound) {
+        auto engine = std::make_unique<Engine>();
+        siu::Sway& sway = engine->sway();
+        engine->drift().setScale(0);  // c major
+        sway.setChordSound(sound);
+        sway.setEcho(0);
+        sway.holdChord(0);
+        const std::vector<float> audio = capture(*engine, siu::kSampleRate);
+        CHECK(sway.padLevel() > 0.95f);
+        CHECK(engine->busPeak(siu::Bus::Sway) > 0.01f);
+        // The chord of c: its bass note is there, the note next to it is not
+        CHECK(noteLevel(audio, 48) > 5.0 * noteLevel(audio, 49));
+        float peak = 0.0f;
+        for (float value : audio) peak = std::max(peak, std::fabs(value));
+        CHECK(peak > 0.03f);
+        CHECK(peak < 0.6f);
+        // It starts softly: no click at the first frame
+        CHECK(std::fabs(audio[static_cast<size_t>(2 * (kLate + 2))]) < 0.01f);
+
+        // Another chord takes over without a hole and without a jump
+        sway.holdChord(1);
+        const std::vector<float> change = capture(*engine, siu::kSampleRate / 2);
+        float jump = 0.0f, changePeak = 0.0f;
+        for (size_t i = 2; i < change.size(); ++i) {
+            jump = std::max(jump, std::fabs(change[i] - change[i - 2]));
+            changePeak = std::max(changePeak, std::fabs(change[i]));
+        }
+        CHECK(changePeak > 0.03f);
+        CHECK(jump < 0.25f);
+        CHECK(noteLevel(change, 53) > 3.0 * noteLevel(change, 54));  // f in the bass now
+
+        // Let go: it fades, and after a while the engine is silent to the last bit
+        sway.releaseChord();
+        renderSeconds(*engine, 0.5f);
+        CHECK(sway.padLevel() < 0.05f);
+        renderSeconds(*engine, 3.0f);
+        CHECK(renderSeconds(*engine, 0.1f).peak == 0.0f);
+        CHECK(sway.padLevel() == 0.0f);
+    }
+
+    auto engine = std::make_unique<Engine>();
+    siu::Sway& sway = engine->sway();
+    engine->drift().setScale(0);
+    sway.setEcho(0);
+    // Chord level 0 leaves only the reeds
+    sway.setChordLevel(0);
+    sway.holdChord(0);
+    CHECK(renderSeconds(*engine, 0.5f).peak == 0.0f);
+    // A louder chord is louder, and the raised hand makes it brighter and louder still
+    sway.setChordLevel(3);
+    renderSeconds(*engine, 0.5f);
+    const Levels quiet = renderSeconds(*engine, 0.5f);
+    sway.setChordLevel(9);
+    renderSeconds(*engine, 0.5f);
+    const Levels loud = renderSeconds(*engine, 0.5f);
+    CHECK(loud.rms > 2.0 * quiet.rms);
+    sway.setBloom(0.0f, 1.0f);
+    renderSeconds(*engine, 0.5f);
+    const Levels raised = renderSeconds(*engine, 0.5f);
+    sway.setBloom(0.0f, -1.0f);
+    renderSeconds(*engine, 0.5f);
+    const Levels lowered = renderSeconds(*engine, 0.5f);
+    CHECK(raised.rms > 1.3 * loud.rms);
+    CHECK(lowered.rms < 0.8 * loud.rms);
+    CHECK(raised.finite && lowered.finite);
+    // Lifted, other notes sound: the chord has moved up
+    sway.setBloom(0.0f, 0.0f);
+    sway.setLift(0.0f);
+    renderSeconds(*engine, 0.5f);
+    const std::vector<float> low = capture(*engine, siu::kSampleRate / 2);
+    sway.setLift(1.0f);
+    renderSeconds(*engine, 0.5f);
+    const std::vector<float> high = capture(*engine, siu::kSampleRate / 2);
+    CHECK(noteLevel(low, 55) > 4.0 * noteLevel(high, 55));  // g3 and e4 are in the low chord only
+    CHECK(noteLevel(low, 64) > 4.0 * noteLevel(high, 64));
+    CHECK(noteLevel(high, 76) > 4.0 * noteLevel(high, 64));  // where the lifted chord has its e
+    CHECK(noteLevel(high, 48) > 0.5 * noteLevel(low, 48));   // the bass note stays where it is
+    // A change of sound while the chord plays: no click
+    sway.setLift(0.0f);
+    renderSeconds(*engine, 0.5f);
+    sway.setChordSound(2);
+    const std::vector<float> swap = capture(*engine, siu::kSampleRate / 4);
+    float jump = 0.0f;
+    for (size_t i = 2; i < swap.size(); ++i) jump = std::max(jump, std::fabs(swap[i] - swap[i - 2]));
+    CHECK(jump < 0.25f);
+
+    // The mixer has a fader for all of it
+    engine->setBusLevel(siu::Bus::Sway, 0);
+    renderSeconds(*engine, 0.2f);
+    const Levels muted = renderSeconds(*engine, 0.2f);
+    CHECK(muted.peak < 1e-6f);
+    CHECK(engine->busPeak(siu::Bus::Sway) < 1e-6f);
+    CHECK(sway.padLevel() > 0.9f);  // still playing behind the closed fader
+}
+
+struct Plucked {
+    int frame;
+    int string;
+};
+
+// Renders one frame at a time and returns which reeds rang on which frame.
+std::vector<Plucked> pluckFrames(Engine& engine, int frames) {
+    std::vector<Plucked> result;
+    float out[2];
+    uint32_t seen[siu::sway::kNumStrings];
+    for (int string = 0; string < siu::sway::kNumStrings; ++string)
+        seen[string] = engine.sway().stringTriggerCount(string);
+    for (int frame = 0; frame < frames; ++frame) {
+        engine.render(out, 1);
+        for (int string = 0; string < siu::sway::kNumStrings; ++string) {
+            const uint32_t now = engine.sway().stringTriggerCount(string);
+            if (now != seen[string]) {
+                result.push_back({frame, string});
+                seen[string] = now;
+            }
+        }
+    }
+    return result;
+}
+
+void testSwayArp() {
+    const int step = 6000;  // a 16th note at 120 bpm
+    {
+        // With the sequencer: on its 16th notes, to the sample, up the four reeds under the hand
+        auto engine = std::make_unique<Engine>();
+        siu::Sway& sway = engine->sway();
+        engine->setTempo(120.0f);
+        sway.setChordLevel(0);
+        sway.setEcho(0);
+        sway.setArp(1);
+        sway.setPace(2);
+        engine->play();
+        sway.holdChord(0);
+        const std::vector<Plucked> notes = pluckFrames(*engine, 8 * step + 10);
+        CHECK_EQ(notes.size(), 9u);
+        for (size_t i = 0; i < notes.size(); ++i) {
+            CHECK_EQ(notes[i].frame, static_cast<int>(i) * step);
+            CHECK_EQ(notes[i].string, 3 + static_cast<int>(i % 4));
+        }
+        CHECK(std::fabs(sway.stringTriggerVelocity(3) - 0.82f) < 1e-6f);  // the beat is the loudest
+        CHECK(sway.stringTriggerVelocity(4) < sway.stringTriggerVelocity(5));
+
+        // The hand moves: the arpeggio moves with it. Slower: every 8th note
+        sway.setHandStart(0);
+        sway.setPace(1);
+        const std::vector<Plucked> eighths = pluckFrames(*engine, 8 * step);
+        CHECK_EQ(eighths.size(), 4u);
+        for (size_t i = 0; i < eighths.size(); ++i) {
+            CHECK_EQ(eighths[i].frame, static_cast<int>(i + 1) * 2 * step - 10);
+            CHECK(eighths[i].string >= 0 && eighths[i].string < 4);
+        }
+        sway.setPace(0);
+        CHECK_EQ(pluckFrames(*engine, 16 * step).size(), 4u);  // quarter notes
+
+        // Let go of the chord and the arpeggio stops; arp off, and a held chord plays no notes
+        sway.releaseChord();
+        CHECK(pluckFrames(*engine, 8 * step).empty());
+        sway.setArp(0);
+        sway.holdChord(1);
+        CHECK(pluckFrames(*engine, 8 * step).empty());
+    }
+    {
+        // Down, bounce and scatter
+        const int expected[2][8] = {{6, 5, 4, 3, 6, 5, 4, 3}, {3, 4, 5, 6, 5, 4, 3, 4}};
+        for (int mode = 2; mode <= 3; ++mode) {
+            auto engine = std::make_unique<Engine>();
+            engine->setTempo(120.0f);
+            engine->sway().setChordLevel(0);
+            engine->sway().setArp(mode);
+            engine->sway().setPace(2);
+            engine->play();
+            engine->sway().holdChord(0);
+            const std::vector<Plucked> notes = pluckFrames(*engine, 8 * step - 10);
+            CHECK_EQ(notes.size(), 8u);
+            for (size_t i = 0; i < notes.size() && i < 8; ++i) CHECK_EQ(notes[i].string, expected[mode - 2][i]);
+        }
+        auto engine = std::make_unique<Engine>();
+        engine->setTempo(120.0f);
+        engine->sway().setChordLevel(0);
+        engine->sway().setArp(4);
+        engine->sway().setPace(2);
+        engine->play();
+        engine->sway().holdChord(0);
+        const std::vector<Plucked> notes = pluckFrames(*engine, 64 * step - 10);
+        CHECK_EQ(notes.size(), 64u);
+        bool repeats = false, inHand = true;
+        bool used[siu::sway::kNumStrings] = {};
+        for (size_t i = 0; i < notes.size(); ++i) {
+            repeats = repeats || (i > 0 && notes[i].string == notes[i - 1].string);
+            inHand = inHand && notes[i].string >= 3 && notes[i].string <= 6;
+            used[notes[i].string] = true;
+        }
+        CHECK(!repeats);
+        CHECK(inHand);
+        CHECK(used[3] && used[4] && used[5] && used[6]);
+    }
+    {
+        // A chord pressed a moment after a 16th note still gets that note, a little late.
+        // Pressed later than that, it waits for the next one.
+        auto engine = std::make_unique<Engine>();
+        siu::Sway& sway = engine->sway();
+        engine->setTempo(120.0f);
+        sway.setChordLevel(0);
+        sway.setArp(1);
+        sway.setPace(2);
+        engine->play();
+        CHECK(pluckFrames(*engine, 4 * step + 1000).empty());
+        sway.holdChord(0);
+        const std::vector<Plucked> late = pluckFrames(*engine, 2 * step);
+        CHECK_EQ(late.size(), 3u);
+        if (late.size() == 3) {
+            CHECK_EQ(late[0].frame, 0);
+            CHECK_EQ(late[0].string, 3);
+            CHECK_EQ(late[1].frame, step - 1000);
+            CHECK_EQ(late[1].string, 4);
+        }
+        sway.releaseChord();
+        pluckFrames(*engine, 3000);  // now 2000 frames before a 16th note, 4000 after the last
+        sway.holdChord(0);
+        const std::vector<Plucked> waited = pluckFrames(*engine, step);
+        CHECK_EQ(waited.size(), 1u);
+        if (!waited.empty()) {
+            CHECK_EQ(waited[0].frame, 2000);
+            CHECK_EQ(waited[0].string, 3);  // a new chord starts the pattern over
+        }
+    }
+    {
+        // Without the sequencer sway counts 16th notes itself: the first note comes with the chord
+        auto engine = std::make_unique<Engine>();
+        siu::Sway& sway = engine->sway();
+        engine->setTempo(120.0f);
+        engine->setSwing(0.6f);
+        sway.setChordLevel(0);
+        sway.setArp(1);
+        sway.setPace(2);
+        pluckFrames(*engine, 777);
+        sway.holdChord(0);
+        // The swing of the sequencer, here too: every second 16th note comes later
+        const int swung = static_cast<int>(std::ceil(2.0 * static_cast<double>(engine->swing()) * step - 1e-6));
+        CHECK(swung >= 7200 && swung <= 7201);
+        const std::vector<Plucked> notes = pluckFrames(*engine, 4 * step);
+        CHECK_EQ(notes.size(), 4u);
+        if (notes.size() == 4) {
+            CHECK_EQ(notes[0].frame, 0);
+            CHECK_EQ(notes[1].frame, swung);
+            CHECK_EQ(notes[2].frame, 2 * step);
+            CHECK_EQ(notes[3].frame, 2 * step + swung);
+            CHECK_EQ(notes[3].string, 6);
+        }
+        // Play is pressed: the sequencer's clock takes over, from its first step
+        engine->play();
+        const std::vector<Plucked> synced = pluckFrames(*engine, 2 * step);
+        CHECK_EQ(synced.size(), 2u);
+        if (synced.size() == 2) {
+            CHECK_EQ(synced[0].frame, 0);
+            CHECK_EQ(synced[1].frame, swung);
+        }
+    }
+}
+
+void testSwayEcho() {
+    // A short note: the reed e of the chord c is plucked, then the chord changes to f, where e has no place.
+    const auto blip = [](Engine& engine) {
+        engine.drift().setScale(0);
+        engine.sway().setChordLevel(0);
+        engine.sway().setNoteSound(1);
+        engine.sway().pluck(1, 1.0f);
+        std::vector<float> audio = capture(engine, 2400);
+        engine.sway().holdChord(1);
+        const std::vector<float> rest = capture(engine, 60000 - 2400);
+        audio.insert(audio.end(), rest.begin(), rest.end());
+        return audio;
+    };
+    auto dry = std::make_unique<Engine>();
+    dry->setTempo(120.0f);
+    dry->sway().setEcho(0);
+    const std::vector<float> without = blip(*dry);
+    auto wet = std::make_unique<Engine>();
+    wet->setTempo(120.0f);
+    wet->sway().setEcho(10);
+    std::vector<float> with = blip(*wet);
+    for (size_t i = 0; i < with.size(); ++i) with[i] -= without[i];  // what is left is the echo alone
+
+    // Three 16th notes at 120 bpm are 18000 frames: nothing before that, then left, then right
+    const int delay = 18000;
+    CHECK(energy(with, 0, delay + kLate - 64, 0) + energy(with, 0, delay + kLate - 64, 1) < 1e-9);
+    const double firstLeft = energy(with, delay, 2 * delay, 0), firstRight = energy(with, delay, 2 * delay, 1);
+    const double secondLeft = energy(with, 2 * delay, 3 * delay, 0),
+                 secondRight = energy(with, 2 * delay, 3 * delay, 1);
+    CHECK(firstLeft > 1e-3);
+    CHECK(firstLeft > 4.0 * firstRight);
+    CHECK(secondRight > 4.0 * secondLeft);
+    CHECK(secondRight < firstLeft);  // every repeat is softer
+    CHECK(secondRight > 0.05 * firstLeft);
+
+    // Less echo is less echo, and it follows the tempo
+    auto some = std::make_unique<Engine>();
+    some->setTempo(120.0f);
+    some->sway().setEcho(4);
+    std::vector<float> little = blip(*some);
+    for (size_t i = 0; i < little.size(); ++i) little[i] -= without[i];
+    CHECK(energy(little, delay, 2 * delay, 0) < 0.5 * firstLeft);
+    CHECK(energy(little, delay, 2 * delay, 0) > 1e-5);
+    auto slowDry = std::make_unique<Engine>();
+    slowDry->setTempo(60.0f);
+    slowDry->sway().setEcho(0);
+    const std::vector<float> slowWithout = blip(*slowDry);
+    auto slow = std::make_unique<Engine>();
+    slow->setTempo(60.0f);
+    slow->sway().setEcho(10);
+    std::vector<float> slowWith = blip(*slow);
+    for (size_t i = 0; i < slowWith.size(); ++i) slowWith[i] -= slowWithout[i];
+    CHECK(energy(slowWith, 0, 2 * delay + kLate - 64, 0) < 1e-9);
+    CHECK(energy(slowWith, 2 * delay, 3 * delay, 0) > 1e-3);
+
+    // The echo dies away, and then the engine is silent to the last bit
+    wet->sway().releaseChord();
+    const Levels tail = renderSeconds(*wet, 25.0f);
+    CHECK(tail.finite);
+    CHECK(renderSeconds(*wet, 0.1f).peak == 0.0f);
+
+    // An echo that has died away leaves nothing behind. After a fast tune, a note at a slow tempo
+    // sounds as it does on an instrument that was never played: no old echo comes back in the
+    // longer one, and the new one has the length of the new tempo from its first repeat.
+    const auto slowNote = [](Engine& engine) {
+        engine.setTempo(40.0f);
+        engine.sway().setEcho(10);
+        engine.sway().pluck(4, 0.05f);
+        return capture(engine, 3 * siu::kSampleRate);
+    };
+    const auto keys = [] {
+        auto engine = std::make_unique<Engine>();
+        engine->sway().setChordLevel(0);
+        engine->sway().setNoteSound(3);  // keys: the same wave every time, no noise in it
+        return engine;
+    };
+    auto played = keys();
+    played->setTempo(240.0f);
+    played->sway().setEcho(2);
+    for (int reed = 0; reed < 8; ++reed) {
+        played->sway().pluck(reed, 1.0f);
+        renderSeconds(*played, 0.1f);
+    }
+    renderSeconds(*played, 30.0f);
+    CHECK(renderSeconds(*played, 0.1f).peak == 0.0f);
+    auto fresh = keys();
+    const std::vector<float> after = slowNote(*played), clean = slowNote(*fresh);
+    float apart = 0.0f, loudest = 0.0f;
+    for (size_t i = 0; i < after.size(); ++i) {
+        apart = std::max(apart, std::fabs(after[i] - clean[i]));
+        loudest = std::max(loudest, std::fabs(clean[i]));
+    }
+    CHECK(loudest > 1e-3f);
+    CHECK(apart < 1e-5f);
+}
+
+void testSwayHarmonyStaysClean() {
+    // The note c is in the chords c and f: it rings on when the chord changes. The note e is not: it fades.
+    const auto ringing = [](int string, bool change) {
+        auto engine = std::make_unique<Engine>();
+        engine->drift().setScale(0);
+        engine->sway().setChordLevel(0);
+        engine->sway().setEcho(0);
+        engine->sway().pluck(string, 1.0f);
+        renderSeconds(*engine, 0.1f);
+        if (change) engine->sway().holdChord(1);
+        renderSeconds(*engine, 0.5f);
+        return renderSeconds(*engine, 0.2f).rms;
+    };
+    CHECK(ringing(0, true) > 0.5 * ringing(0, false));
+    CHECK(ringing(0, false) > 1e-3);
+    CHECK(ringing(1, false) > 1e-3);
+    CHECK(ringing(1, true) < 0.01 * ringing(1, false));
+
+    // A reed that is plucked again does not pile up on itself
+    auto engine = std::make_unique<Engine>();
+    engine->sway().setEcho(0);
+    for (int i = 0; i < 40; ++i) {
+        engine->sway().pluck(5, 1.0f);
+        const Levels levels = renderSeconds(*engine, 0.03f);
+        CHECK(levels.peak < 0.6f);
+    }
+}
+
+void testSwayHands() {
+    // The raised hand makes the notes brighter, the lowered hand duller: measured as how fast the wave moves
+    const auto roughness = [](float bloom, float shimmer) {
+        auto engine = std::make_unique<Engine>();
+        engine->sway().setEcho(0);
+        engine->sway().setBloom(bloom, 0.0f);
+        engine->sway().setShimmer(shimmer);
+        engine->sway().pluck(3, 0.8f);
+        const std::vector<float> audio = capture(*engine, siu::kSampleRate / 2);
+        double moved = 0.0, sum = 0.0;
+        bool finite = true;
+        for (size_t i = 2; i < audio.size(); ++i) {
+            moved += std::fabs(audio[i] - audio[i - 2]);
+            sum += std::fabs(audio[i]);
+            finite = finite && std::isfinite(audio[i]);
+        }
+        CHECK(finite);
+        return moved / sum;
+    };
+    const double plain = roughness(0.0f, 0.0f);
+    CHECK(roughness(1.0f, 0.0f) > 1.2 * plain);
+    CHECK(roughness(-1.0f, 0.0f) < 0.75 * plain);
+
+    // Shaking bends the pitch up and down: the note is no longer one thin line
+    const auto spread = [](float shimmer) {
+        auto engine = std::make_unique<Engine>();
+        engine->sway().setEcho(0);
+        engine->sway().setNoteSound(4);  // glow: close to a pure tone
+        engine->sway().setShimmer(shimmer);
+        engine->sway().pluck(6, 0.8f);
+        renderSeconds(*engine, 0.3f);
+        const std::vector<float> audio = capture(*engine, siu::kSampleRate);
+        return toneLevel(audio, midiHertz(72) * 1.012) / toneLevel(audio, midiHertz(72));
+    };
+    CHECK(spread(1.0f) > 5.0 * spread(0.0f));
+    CHECK(spread(0.0f) < 0.15);
+
+    // A shake that ended while notes rang leaves nothing behind either: the next note that
+    // starts under a shaking hand swells in from silence, as that sound does.
+    auto engine = std::make_unique<Engine>();
+    engine->sway().setEcho(0);
+    engine->sway().setNoteSound(4);
+    engine->sway().setShimmer(1.0f);
+    for (int reed = 3; reed <= 6; ++reed) engine->sway().pluck(reed, 1.0f);
+    renderSeconds(*engine, 0.05f);
+    engine->sway().setShimmer(0.0f);
+    renderSeconds(*engine, 30.0f);
+    CHECK(renderSeconds(*engine, 0.1f).peak == 0.0f);
+    engine->sway().setShimmer(1.0f);
+    engine->sway().pluck(4, 1.0f);
+    const std::vector<float> start = capture(*engine, kLate + 24);
+    float early = 0.0f;
+    for (size_t i = static_cast<size_t>(kLate) * 2; i < start.size(); ++i) early = std::max(early, std::fabs(start[i]));
+    CHECK(early < 0.01f);
+}
+
+void testSwayUnderTheBeat() {
+    // Everything at once: the beat, the drone, a chord, an arpeggio and a strum. The limiter holds the sum.
+    auto engine = std::make_unique<Engine>();
+    const Sample tone = makeTone(4800, 0.9f);
+    engine->setPadSample(0, &tone);
+    for (int index = 0; index < siu::kNumSteps; index += 4) engine->setStep(0, 0, index, hit(127));
+    engine->drift().setOn(true);
+    engine->sway().setArp(1);
+    engine->sway().setPace(2);
+    engine->sway().setEcho(10);
+    engine->sway().setChordLevel(10);
+    engine->play();
+    engine->sway().holdChord(0);
+    const uint32_t before = engine->padTriggerCount(0);
+    Levels all;
+    for (int round = 0; round < 20; ++round) {
+        for (int string = 0; string < siu::sway::kNumStrings; ++string)
+            engine->sway().pluck(string, 1.0f, string * 200);
+        engine->sway().holdChord(round % siu::sway::kNumChords);
+        engine->sway().setBloom(round % 2 == 0 ? 1.0f : -1.0f, round % 3 == 0 ? 1.0f : -0.5f);
+        engine->sway().setLift(round % 4 == 0 ? 1.0f : -1.0f);
+        engine->sway().setShimmer(round % 5 == 0 ? 1.0f : 0.0f);
+        const Levels levels = renderSeconds(*engine, 0.25f);
+        all.finite = all.finite && levels.finite;
+        all.peak = std::max(all.peak, levels.peak);
+    }
+    CHECK(all.finite);
+    CHECK(all.peak <= 0.92f + 1e-4f);
+    CHECK(all.peak > 0.3f);
+    CHECK(engine->padTriggerCount(0) - before >= 8);  // the sequencer keeps its beat: quarters at 96 bpm
+}
+
+void testSwayInProject() {
+    auto first = std::make_unique<Engine>();
+    siu::Sway& sway = first->sway();
+    sway.setOctave(-1);
+    sway.setShape(2);
+    sway.setChordSound(3);
+    sway.setChordLevel(2);
+    sway.setNoteSound(4);
+    sway.setTone(9);
+    sway.setEcho(7);
+    sway.setArp(3);
+    sway.setPace(2);
+    sway.holdChord(5);  // what the hands do is not part of a project
+    first->setBusLevel(siu::Bus::Sway, 3);
+    const std::string text = siu::serializeProject(*first);
+    CHECK(text.find("sway echo 7\n") != std::string::npos);
+    CHECK(text.find("mix sway 3\n") != std::string::npos);
+
+    auto second = std::make_unique<Engine>();
+    std::string error;
+    CHECK(siu::parseProject(*second, text, &error));
+    const siu::Sway& loaded = second->sway();
+    CHECK_EQ(loaded.octave(), -1);
+    CHECK_EQ(loaded.shape(), 2);
+    CHECK_EQ(loaded.chordSound(), 3);
+    CHECK_EQ(loaded.chordLevel(), 2);
+    CHECK_EQ(loaded.noteSound(), 4);
+    CHECK_EQ(loaded.tone(), 9);
+    CHECK_EQ(loaded.echo(), 7);
+    CHECK_EQ(loaded.arp(), 3);
+    CHECK_EQ(loaded.pace(), 2);
+    CHECK(!loaded.chordHeld());
+    CHECK_EQ(second->busLevel(siu::Bus::Sway), 3);
+
+    // A project from before sway keeps the defaults; odd values are clamped or skipped
+    auto third = std::make_unique<Engine>();
+    CHECK(siu::parseProject(*third, "switch-it-up project 1\ntempo 100\nmix drift 4\n", &error));
+    CHECK_EQ(third->sway().chordLevel(), 5);
+    CHECK_EQ(third->sway().arp(), 0);
+    CHECK_EQ(third->busLevel(siu::Bus::Sway), siu::kUnityMixLevel);
+    CHECK_EQ(third->busLevel(siu::Bus::Drift), 4);
+    CHECK(siu::parseProject(*third,
+                            "switch-it-up project 1\nsway octave 9\nsway echo -4\nsway note 77\nsway arp -1\n"
+                            "sway chords 3\nsway bogus 3\nsway tone\n",
+                            &error));
+    CHECK_EQ(third->sway().octave(), siu::sway::kMaxOctave);
+    CHECK_EQ(third->sway().echo(), 0);
+    CHECK_EQ(third->sway().noteSound(), 0);  // a sound this build does not have: the one it had stays
+    CHECK_EQ(third->sway().arp(), 0);
+    CHECK_EQ(third->sway().shape(), 0);
+}
+
+void testSwayDamp() {
+    // A hand on the reeds stops what rings
+    auto ringing = std::make_unique<Engine>();
+    auto stopped = std::make_unique<Engine>();
+    for (Engine* engine : {ringing.get(), stopped.get()}) {
+        engine->sway().setEcho(0);
+        engine->sway().pluck(2, 0.9f);
+        engine->sway().pluck(5, 0.9f);
+        renderSeconds(*engine, 0.2f);
+    }
+    CHECK(!stopped->sway().damped());
+    stopped->sway().setDamped(true);
+    CHECK(stopped->sway().damped());
+    const Levels fading = renderSeconds(*stopped, 0.1f);
+    CHECK(fading.finite);
+    CHECK(largestStep(captureSeconds(*ringing, 0.1f)) < 0.2f);
+    const Levels free = renderSeconds(*ringing, 0.1f);
+    const Levels damped = renderSeconds(*stopped, 0.1f);
+    CHECK(free.rms > 0.005);
+    CHECK(damped.rms < 0.01 * free.rms);
+
+    // While it lies there, a note is short and dry
+    ringing->sway().pluck(4, 0.9f);
+    stopped->sway().pluck(4, 0.9f);
+    const Levels freeStart = renderSeconds(*ringing, 0.05f);
+    const Levels dampedStart = renderSeconds(*stopped, 0.05f);
+    CHECK(dampedStart.rms > 0.3 * freeStart.rms);  // it is a note all right
+    renderSeconds(*ringing, 0.25f);
+    renderSeconds(*stopped, 0.25f);
+    const Levels freeLater = renderSeconds(*ringing, 0.1f);
+    const Levels dampedLater = renderSeconds(*stopped, 0.1f);
+    CHECK(freeLater.rms > 0.005);
+    CHECK(dampedLater.rms < 0.01 * freeLater.rms);
+
+    // The hand comes off again: notes ring as before
+    stopped->sway().setDamped(false);
+    stopped->sway().pluck(4, 0.9f);
+    renderSeconds(*stopped, 0.4f);
+    CHECK(renderSeconds(*stopped, 0.1f).rms > 0.005);
+
+    // The chord is not a reed: it sounds on under the hand
+    auto chord = std::make_unique<Engine>();
+    chord->sway().setEcho(0);
+    chord->sway().holdChord(0);
+    renderSeconds(*chord, 0.3f);
+    chord->sway().setDamped(true);
+    renderSeconds(*chord, 0.3f);
+    CHECK(renderSeconds(*chord, 0.2f).rms > 0.005);
+    CHECK(chord->sway().padLevel() > 0.1f);
+}
+
 // ---- Motion: what a hand does with a sensor in it ----------------------------------
 
 // A hand with a motion sensor in it. It reports what the sensor of a console
@@ -2798,6 +3700,427 @@ void testMotionWithOddGyro() {
     liar.spin = 0.0f;
     for (int round = 0; round < 6; ++round) liar.wave(confused);
     CHECK_EQ(confused.gyroUse(), 1);
+}
+
+// ---- Sway: how two hands play it ----------------------------------------------------
+
+// Two hands on the buttons of sway: keeps track of what went down and up
+// between two frames, the way app/input.h does.
+struct TestHands {
+    siu::SwayPlayer player;
+    siu::SwayPlayer::Frame frame;
+
+    void step(siu::Sway& sway, uint32_t buttons) {
+        frame.pressed = buttons & ~frame.held;
+        frame.released = frame.held & ~buttons;
+        frame.held = buttons;
+        frame.dt = 1.0 / 60.0;
+        player.update(sway, frame);
+    }
+    // Lets a frame's worth of sound pass and returns the reeds that rang, in order.
+    std::vector<int> stepAndListen(Engine& engine, uint32_t buttons) {
+        step(engine.sway(), buttons);
+        std::vector<int> reeds;
+        for (const Plucked& plucked : pluckFrames(engine, siu::kSampleRate / 60)) reeds.push_back(plucked.string);
+        return reeds;
+    }
+};
+
+void testHandMotion() {
+    // The player's setting: off, or with a direction turned around
+    siu::Motion motion;
+    TestHand steady;
+    steady.moveTo(motion, 0.0f, 0.0f, 0.4f);
+    steady.moveTo(motion, 0.3f, 0.2f, 0.4f);
+    const siu::HandMotion asItIs = siu::handMotion(motion, siu::MotionMode::On);
+    CHECK(asItIs.present);
+    // The first few degrees do not count, so that a hand that holds still is still
+    const float kPlay = 0.045f;
+    CHECK(std::fabs(asItIs.lean - (0.3f - kPlay)) < 0.03f && std::fabs(asItIs.raise - (0.2f - kPlay)) < 0.03f);
+    CHECK(!siu::handMotion(motion, siu::MotionMode::Off).present);
+    CHECK(siu::handMotion(motion, siu::MotionMode::Off).lean == 0.0f);
+    const siu::HandMotion flipLean = siu::handMotion(motion, siu::MotionMode::FlipLean);
+    CHECK(flipLean.present && flipLean.lean == -asItIs.lean && flipLean.raise == asItIs.raise);
+    const siu::HandMotion flipRaise = siu::handMotion(motion, siu::MotionMode::FlipRaise);
+    CHECK(flipRaise.lean == asItIs.lean && flipRaise.raise == -asItIs.raise);
+    const siu::HandMotion flipBoth = siu::handMotion(motion, siu::MotionMode::FlipBoth);
+    CHECK(flipBoth.lean == -asItIs.lean && flipBoth.raise == -asItIs.raise);
+    const siu::HandMotion wide = siu::handMotion(motion, siu::MotionMode::FlipLean, 1.5f);
+    CHECK(std::fabs(wide.lean + 1.5f * asItIs.lean) < 1e-6f && std::fabs(wide.raise - 1.5f * asItIs.raise) < 1e-6f);
+    CHECK(!siu::handMotion(siu::Motion(), siu::MotionMode::On).present);  // no sensor, no hand
+    steady.moveTo(motion, 0.03f, -0.03f, 0.4f);
+    const siu::HandMotion resting = siu::handMotion(motion, siu::MotionMode::On, 1.5f);
+    CHECK(resting.present && resting.lean == 0.0f && resting.raise == 0.0f);
+    steady.moveTo(motion, -0.3f, -0.2f, 0.4f);
+    const siu::HandMotion other = siu::handMotion(motion, siu::MotionMode::On);
+    CHECK(std::fabs(other.lean + (0.3f - kPlay)) < 0.03f && std::fabs(other.raise + (0.2f - kPlay)) < 0.03f);
+}
+
+void testSwayPlayerChords() {
+    namespace Button = siu::Button;
+    auto engine = std::make_unique<Engine>();
+    siu::Sway& sway = engine->sway();
+    TestHands hands;
+    siu::SwayPlayer& player = hands.player;
+
+    // The d-pad holds a chord for as long as it is down
+    CHECK_EQ(player.pressedSlot(), -1);
+    CHECK(!player.takeChordPressed());
+    hands.step(sway, Button::Down);
+    CHECK(sway.chordHeld());
+    CHECK_EQ(sway.chordSlot(), 0);
+    CHECK_EQ(player.pressedSlot(), 0);
+    CHECK(player.takeChordPressed());
+    CHECK(!player.takeChordPressed());  // told once
+    hands.step(sway, Button::Down);
+    CHECK(sway.chordHeld());
+    CHECK(!player.takeChordPressed());
+    hands.step(sway, 0);
+    CHECK(!sway.chordHeld());
+    CHECK_EQ(player.pressedSlot(), -1);
+    const uint32_t kDirections[4] = {Button::Down, Button::Left, Button::Up, Button::Right};
+    for (int i = 0; i < 4; ++i) {
+        hands.step(sway, kDirections[i]);
+        CHECK_EQ(sway.chordSlot(), i);
+        hands.step(sway, 0);
+    }
+
+    // Rolling the thumb from one to the next: the last one pressed sounds,
+    // and letting it go falls back on the one still down
+    hands.step(sway, Button::Down);
+    hands.step(sway, Button::Down | Button::Right);
+    CHECK_EQ(sway.chordSlot(), 3);
+    hands.step(sway, Button::Down);
+    CHECK(sway.chordHeld());
+    CHECK_EQ(sway.chordSlot(), 0);
+    hands.step(sway, Button::Down | Button::Right);
+    hands.step(sway, Button::Right);  // the other way round: the first one lets go
+    CHECK_EQ(sway.chordSlot(), 3);
+    hands.step(sway, 0);
+    CHECK(!sway.chordHeld());
+    // One and the same frame can let one go and press the next
+    hands.step(sway, Button::Left);
+    hands.step(sway, Button::Up);
+    CHECK(sway.chordHeld());
+    CHECK_EQ(sway.chordSlot(), 2);
+    hands.step(sway, 0);
+
+    // With L the same four directions play the four other chords
+    CHECK(!player.secondLayer());
+    hands.step(sway, Button::L);
+    CHECK(player.secondLayer());
+    CHECK(!sway.chordHeld());
+    hands.step(sway, Button::L | Button::Left);
+    CHECK_EQ(sway.chordSlot(), 5);
+    hands.step(sway, Button::Left);  // L lets go first: the chord stays what it is
+    CHECK(!player.secondLayer());
+    CHECK_EQ(sway.chordSlot(), 5);
+    hands.step(sway, Button::Left | Button::Down);
+    CHECK_EQ(sway.chordSlot(), 0);
+    hands.step(sway, Button::Left);
+    CHECK_EQ(sway.chordSlot(), 5);
+    hands.step(sway, 0);
+    CHECK(!sway.chordHeld());
+
+    // A finger on a chord card holds it too, next to the buttons
+    player.pressChord(sway, 6, 10);
+    CHECK_EQ(sway.chordSlot(), 6);
+    CHECK_EQ(player.pressedSlot(), 6);
+    hands.step(sway, Button::Up);
+    CHECK_EQ(sway.chordSlot(), 2);
+    player.releaseChord(sway, 10);
+    CHECK_EQ(sway.chordSlot(), 2);
+    hands.step(sway, 0);
+    CHECK(!sway.chordHeld());
+    player.releaseChord(sway, 10);    // letting go twice does nothing
+    player.pressChord(sway, 99, 11);  // nor does a chord that is not there
+    player.pressChord(sway, -1, 11);
+    CHECK(!sway.chordHeld());
+    // More fingers than anyone has: nothing breaks, the last one sounds
+    for (int finger = 0; finger < 20; ++finger) player.pressChord(sway, finger % 8, 20 + finger);
+    CHECK_EQ(sway.chordSlot(), 19 % 8);
+    for (int finger = 0; finger < 20; ++finger) player.releaseChord(sway, 20 + finger);
+    CHECK(!sway.chordHeld());
+    player.takeChordPressed();
+
+    // Hold: a press switches a chord on, and it stays until it is pressed
+    // again or another one takes over
+    CHECK(!player.hold());
+    player.setHold(sway, true);
+    CHECK(player.hold());
+    hands.step(sway, Button::Up);
+    hands.step(sway, 0);
+    CHECK(sway.chordHeld());
+    CHECK_EQ(sway.chordSlot(), 2);
+    CHECK_EQ(player.pressedSlot(), -1);  // nothing is down, it holds by itself
+    hands.step(sway, Button::Left);
+    hands.step(sway, 0);
+    CHECK_EQ(sway.chordSlot(), 1);
+    hands.step(sway, Button::Left);
+    CHECK(!sway.chordHeld());  // the same one again: off
+    hands.step(sway, 0);
+    hands.step(sway, Button::Right);
+    hands.step(sway, 0);
+    CHECK(sway.chordHeld());
+    player.setHold(sway, false);  // hold goes off and nothing holds the chord down: it ends
+    CHECK(!sway.chordHeld());
+    // Hold goes on while a chord is down: it stays when the button comes up
+    hands.step(sway, Button::Down);
+    player.setHold(sway, true);
+    hands.step(sway, 0);
+    CHECK(sway.chordHeld());
+    CHECK_EQ(sway.chordSlot(), 0);
+
+    // Another screen takes the buttons: what hold keeps plays on, the rest lets go
+    player.rest(sway);
+    CHECK(sway.chordHeld());
+    player.setHold(sway, false);
+    CHECK(!sway.chordHeld());
+    hands.step(sway, Button::Down | Button::ZR | Button::L | Button::R);
+    CHECK(sway.chordHeld() && sway.damped() && player.secondLayer() && player.strumming());
+    player.rest(sway);
+    CHECK(!sway.chordHeld());
+    CHECK(!sway.damped());
+    CHECK(!player.secondLayer());
+    CHECK(!player.strumming());
+    CHECK_EQ(player.pressedSlot(), -1);
+
+    // A shake ends there too, or it would wobble on with nobody to stop it. The colour the raised hand gave stays.
+    hands.frame.right.present = true;
+    hands.frame.right.raise = 0.5f * siu::SwayPlayer::kRaiseRange;
+    hands.frame.right.shake = 0.8f;
+    hands.step(sway, 0);
+    CHECK(player.shimmer() > 0.7f && player.noteBloom() > 0.4f);
+    player.rest(sway);
+    CHECK(player.shimmer() == 0.0f);
+    CHECK(player.noteBloom() > 0.4f);
+}
+
+void testSwayPlayerNotes() {
+    namespace Button = siu::Button;
+    const float kLean = siu::SwayPlayer::kLeanRange;
+    const float kRaise = siu::SwayPlayer::kRaiseRange;
+    const int kLast = siu::sway::kNumStrings - 1;
+    auto engine = std::make_unique<Engine>();
+    siu::Sway& sway = engine->sway();
+    sway.setEcho(0);
+    TestHands hands;
+    siu::SwayPlayer& player = hands.player;
+    using Reeds = std::vector<int>;
+
+    // The four buttons pluck the four reeds under the hand: in the middle at first
+    CHECK_EQ(player.handStart(), 3);
+    CHECK(!player.takePlucked().any);
+    CHECK(hands.stepAndListen(*engine, Button::B) == Reeds({3}));
+    CHECK(hands.stepAndListen(*engine, Button::B) == Reeds());  // once for a press
+    CHECK(hands.stepAndListen(*engine, Button::Y) == Reeds({4}));
+    CHECK(hands.stepAndListen(*engine, Button::X) == Reeds({5}));
+    CHECK(hands.stepAndListen(*engine, Button::A) == Reeds({6}));
+    const siu::SwayPlayer::Plucked told = player.takePlucked();
+    CHECK(told.any && told.velocity > 0.5f);
+    CHECK(!player.takePlucked().any);  // told once
+    hands.stepAndListen(*engine, 0);
+    CHECK(hands.stepAndListen(*engine, Button::B | Button::X) == Reeds({3, 5}));  // two at once
+    hands.stepAndListen(*engine, 0);
+
+    // The right hand leans along the reeds, and the buttons go with it
+    hands.frame.right.present = true;
+    hands.frame.right.lean = -kLean;
+    for (int frame = 0; frame < 30; ++frame) hands.step(sway, 0);
+    CHECK(player.hand() < 0.01f);
+    CHECK_EQ(player.handStart(), 0);
+    CHECK(hands.stepAndListen(*engine, Button::B | Button::A) == Reeds({0, 3}));
+    hands.stepAndListen(*engine, 0);
+    hands.frame.right.lean = 3.0f * kLean;  // further than there are reeds
+    for (int frame = 0; frame < 30; ++frame) hands.step(sway, 0);
+    CHECK(std::fabs(player.hand() - static_cast<float>(kLast)) < 0.01f);
+    CHECK_EQ(player.handStart(), kLast - 3);
+    CHECK(hands.stepAndListen(*engine, Button::B | Button::A) == Reeds({kLast - 3, kLast}));
+    hands.stepAndListen(*engine, 0);
+    CHECK_EQ(sway.handStart(), kLast - 3);  // the arp is told where the hand is
+
+    // The four reeds move on only when the hand is clearly past them
+    const auto leanTo = [&](float reed) {
+        hands.frame.right.lean = (reed / (0.5f * static_cast<float>(kLast)) - 1.0f) * kLean;
+        for (int frame = 0; frame < 30; ++frame) hands.step(sway, 0);
+    };
+    leanTo(4.5f);
+    CHECK_EQ(player.handStart(), 3);
+    leanTo(5.0f);
+    CHECK_EQ(player.handStart(), 3);
+    leanTo(5.2f);
+    CHECK_EQ(player.handStart(), 4);
+    leanTo(5.0f);
+    CHECK_EQ(player.handStart(), 4);
+    leanTo(4.8f);
+    CHECK_EQ(player.handStart(), 3);
+
+    // The right stick does what the hand does, and the two add up
+    hands.frame.right.present = false;
+    hands.frame.right.lean = 0.0f;
+    hands.frame.rightX = 1.0f;
+    for (int frame = 0; frame < 30; ++frame) hands.step(sway, 0);
+    CHECK(std::fabs(player.hand() - static_cast<float>(kLast)) < 0.01f);
+    hands.frame.rightX = -1.0f;
+    for (int frame = 0; frame < 30; ++frame) hands.step(sway, 0);
+    CHECK(player.hand() < 0.01f);
+    hands.frame.rightX = 0.1f;  // a stick is never quite in the middle
+    for (int frame = 0; frame < 30; ++frame) hands.step(sway, 0);
+    CHECK(std::fabs(player.hand() - 0.5f * static_cast<float>(kLast)) < 0.01f);
+    hands.frame.rightX = std::numeric_limits<float>::quiet_NaN();
+    hands.step(sway, 0);
+    CHECK(std::isfinite(player.hand()));
+    hands.frame.rightX = 1.0f;
+    hands.frame.right.present = true;
+    hands.frame.right.lean = -kLean;
+    for (int frame = 0; frame < 30; ++frame) hands.step(sway, 0);
+    CHECK(std::fabs(player.hand() - 0.5f * static_cast<float>(kLast)) < 0.01f);
+    hands.frame.rightX = 0.0f;
+
+    // R is a finger on the reeds: it plucks the one it lands on, and then every one the hand passes
+    leanTo(0.0f);
+    CHECK(!player.strumming());
+    CHECK(hands.stepAndListen(*engine, Button::R) == Reeds({0}));
+    CHECK(player.strumming());
+    Reeds upwards;
+    for (int frame = 1; frame <= 30; ++frame) {
+        hands.frame.right.lean = (static_cast<float>(frame) / 15.0f - 1.0f) * kLean;
+        for (int reed : hands.stepAndListen(*engine, Button::R)) upwards.push_back(reed);
+    }
+    for (int frame = 0; frame < 10; ++frame) {
+        for (int reed : hands.stepAndListen(*engine, Button::R)) upwards.push_back(reed);
+    }
+    CHECK(upwards == Reeds({1, 2, 3, 4, 5, 6, 7, 8, 9}));  // each one once, in the order they were passed
+    const float fast = sway.stringTriggerVelocity(5);
+    // Back down, slowly: softer
+    Reeds downwards;
+    for (int frame = 1; frame <= 180; ++frame) {
+        hands.frame.right.lean = (1.0f - static_cast<float>(frame) / 90.0f) * kLean;
+        for (int reed : hands.stepAndListen(*engine, Button::R)) downwards.push_back(reed);
+    }
+    for (int frame = 0; frame < 10; ++frame) {
+        for (int reed : hands.stepAndListen(*engine, Button::R)) downwards.push_back(reed);
+    }
+    CHECK(downwards == Reeds({8, 7, 6, 5, 4, 3, 2, 1, 0}));
+    const float slow = sway.stringTriggerVelocity(5);
+    CHECK(fast > slow + 0.15f);
+    CHECK(slow >= 0.3f && fast <= 1.0f);
+    CHECK(player.takePlucked().any);
+
+    // A hand that trembles between two reeds does not pluck them over and over
+    hands.stepAndListen(*engine, 0);
+    leanTo(3.0f);
+    CHECK(hands.stepAndListen(*engine, Button::R) == Reeds({3}));
+    Reeds trembling;
+    for (int frame = 0; frame < 60; ++frame) {
+        hands.frame.right.lean = ((3.5f + (frame % 2 == 0 ? 0.08f : -0.08f)) / 4.5f - 1.0f) * kLean;
+        for (int reed : hands.stepAndListen(*engine, Button::R)) trembling.push_back(reed);
+    }
+    CHECK(trembling.size() <= 1);
+    // A whole sweep within one frame plucks every reed on the way, one after the other
+    hands.stepAndListen(*engine, 0);
+    leanTo(0.0f);
+    hands.stepAndListen(*engine, Button::R);
+    hands.frame.right.lean = kLean;
+    Reeds sweep;
+    for (int frame = 0; frame < 20; ++frame) {
+        for (int reed : hands.stepAndListen(*engine, Button::R)) sweep.push_back(reed);
+    }
+    CHECK(sweep == Reeds({1, 2, 3, 4, 5, 6, 7, 8, 9}));
+    // Without the finger the hand moves over the reeds in silence
+    hands.stepAndListen(*engine, 0);
+    CHECK(!player.strumming());
+    Reeds silent;
+    hands.frame.right.lean = -kLean;
+    for (int frame = 0; frame < 30; ++frame) {
+        for (int reed : hands.stepAndListen(*engine, 0)) silent.push_back(reed);
+    }
+    CHECK(silent.empty());
+
+    // ZR lays the hand on the reeds
+    CHECK(!sway.damped());
+    hands.step(sway, Button::ZR);
+    CHECK(sway.damped());
+    hands.step(sway, 0);
+    CHECK(!sway.damped());
+
+    // A finger on a reed on the screen plays it as well
+    player.takePlucked();
+    player.pluck(sway, 7, 0.6f);
+    player.pluck(sway, 2, 0.9f);
+    player.pluck(sway, 4, 0.3f);
+    const siu::SwayPlayer::Plucked loudest = player.takePlucked();
+    CHECK(loudest.any);
+    CHECK_EQ(loudest.string, 2);  // the loudest one is told
+    CHECK(std::fabs(loudest.velocity - 0.9f) < 1e-6f);
+    renderFrames(*engine, 512);
+
+    // Raising the right hand opens the notes up and plucks harder. With one
+    // sensor it opens the chord as well.
+    hands.frame.right.lean = 0.0f;
+    hands.frame.right.raise = kRaise;
+    hands.step(sway, 0);
+    CHECK(std::fabs(player.noteBloom() - 1.0f) < 1e-5f);
+    CHECK(std::fabs(player.chordBloom() - 1.0f) < 1e-5f);
+    hands.stepAndListen(*engine, Button::B);
+    const float raised = sway.stringTriggerVelocity(player.handStart());
+    hands.stepAndListen(*engine, 0);
+    hands.frame.right.raise = -3.0f * kRaise;
+    hands.step(sway, 0);
+    CHECK(std::fabs(player.noteBloom() + 1.0f) < 1e-5f);
+    hands.stepAndListen(*engine, Button::B);
+    const float lowered = sway.stringTriggerVelocity(player.handStart());
+    hands.stepAndListen(*engine, 0);
+    CHECK(raised > lowered + 0.2f);
+    CHECK(lowered >= 0.45f && raised <= 0.95f);
+
+    // With a sensor in each hand, the left one has the chord: raised it
+    // swells, leaned it climbs
+    hands.frame.right.raise = kRaise;
+    hands.frame.left.present = true;
+    hands.frame.left.raise = -0.5f * kRaise;
+    hands.frame.left.lean = 0.5f * kLean;
+    hands.step(sway, 0);
+    CHECK(std::fabs(player.noteBloom() - 1.0f) < 1e-5f);
+    CHECK(std::fabs(player.chordBloom() + 0.5f) < 1e-5f);
+    CHECK(std::fabs(player.lift() - 0.5f) < 1e-5f);
+    // The left hand does not move over the reeds
+    CHECK(std::fabs(player.hand() - 0.5f * static_cast<float>(kLast)) < 0.5f);
+    // The sticks do the same: up is brighter
+    hands.frame.left = siu::HandMotion();
+    hands.frame.right = siu::HandMotion();
+    hands.frame.rightY = -1.0f;
+    hands.frame.leftY = 1.0f;
+    hands.frame.leftX = -1.0f;
+    hands.step(sway, 0);
+    CHECK(std::fabs(player.noteBloom() - 1.0f) < 1e-5f);
+    CHECK(std::fabs(player.chordBloom() + 1.0f) < 1e-5f);
+    CHECK(std::fabs(player.lift() + 1.0f) < 1e-5f);
+    hands.frame.rightY = hands.frame.leftY = hands.frame.leftX = 0.0f;
+    hands.step(sway, 0);
+    CHECK(player.noteBloom() == 0.0f && player.chordBloom() == 0.0f && player.lift() == 0.0f);
+
+    // Either hand can shake
+    CHECK(player.shimmer() == 0.0f);
+    hands.frame.left.present = true;
+    hands.frame.left.shake = 0.7f;
+    hands.frame.right.present = true;
+    hands.frame.right.shake = 0.2f;
+    hands.step(sway, 0);
+    CHECK(std::fabs(player.shimmer() - 0.7f) < 1e-6f);
+    hands.frame.left.shake = 0.0f;
+    hands.step(sway, 0);
+    CHECK(std::fabs(player.shimmer() - 0.2f) < 1e-6f);
+
+    // A frame that took no time, or a long one, is fine
+    hands.frame.dt = 0.0;
+    player.update(sway, hands.frame);
+    hands.frame.dt = 5.0;
+    player.update(sway, hands.frame);
+    hands.frame.dt = -1.0;
+    player.update(sway, hands.frame);
+    CHECK(std::isfinite(player.hand()));
+    CHECK(renderSeconds(*engine, 0.2f).finite);
 }
 
 // ---- The mixer ---------------------------------------------------------------------
@@ -3502,8 +4825,23 @@ const TestCase kTests[] = {
     {"drift sounds", testDriftSounds},
     {"drift plays under the beat", testDriftPlaysUnderTheBeat},
     {"drift in a project", testDriftInProject},
+    {"sway chords", testSwayChords},
+    {"sway reeds", testSwayStrings},
+    {"sway settings", testSwaySettings},
+    {"sway plucked notes", testSwayPluck},
+    {"sway chord", testSwayChordPad},
+    {"sway arpeggio", testSwayArp},
+    {"sway echo", testSwayEcho},
+    {"sway harmony stays clean", testSwayHarmonyStaysClean},
+    {"sway hands", testSwayHands},
+    {"sway under the beat", testSwayUnderTheBeat},
+    {"sway in a project", testSwayInProject},
+    {"sway damping", testSwayDamp},
     {"motion: lean, raise and shake", testMotion},
     {"motion with an odd gyro", testMotionWithOddGyro},
+    {"a hand that moves", testHandMotion},
+    {"sway chords on the buttons", testSwayPlayerChords},
+    {"sway notes on the buttons", testSwayPlayerNotes},
     {"mix gain", testMixGain},
     {"mixer levels", testMixerLevels},
     {"fader glides", testFaderGlides},
