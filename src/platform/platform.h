@@ -23,8 +23,13 @@ bool acceleratedDrawing();
 // Desktop: follows keyboard, mouse and game controller events. Switch: unused.
 void handleEvent(const SDL_Event& event);
 
-// Fills in the buttons, sticks and touches for this frame.
+// Fills in the buttons, sticks, touches and motion sensors for this frame.
 void readInput(RawInput& input);
+
+// Makes a controller buzz for a moment, the way a plucked string is felt in
+// the finger. `hand` is 0 for the left one and 1 for the right, `strength`
+// 0..1 and `hertz` the pitch of the buzz. It dies away by itself.
+void buzz(int hand, float strength, float hertz);
 
 // Where projects and user samples live. Ends with a slash.
 std::string dataDirectory();

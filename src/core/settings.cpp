@@ -11,6 +11,8 @@ namespace {
 
 constexpr const char* kHeader = "switch-it-up settings";
 constexpr Pet kPets[] = {Pet::Dog, Pet::Cat, Pet::Boombox};
+constexpr MotionMode kMotionModes[kNumMotionModes] = {MotionMode::Off, MotionMode::On, MotionMode::FlipLean,
+                                                      MotionMode::FlipRaise, MotionMode::FlipBoth};
 
 }  // namespace
 
@@ -24,11 +26,25 @@ const char* petName(Pet pet) {
     return "";
 }
 
+const char* motionModeName(MotionMode mode) {
+    switch (mode) {
+        case MotionMode::Off: return "off";
+        case MotionMode::On: return "on";
+        case MotionMode::FlipLean: return "flip-lean";
+        case MotionMode::FlipRaise: return "flip-raise";
+        case MotionMode::FlipBoth: return "flip-both";
+    }
+    return "on";
+}
+
 std::string serializeSettings(const Settings& settings) {
     std::string text = std::string(kHeader) + " 1\n";
     if (settings.pet != Pet::Unset) text += std::string("pet ") + petName(settings.pet) + "\n";
     if (validAudioBuffer(settings.audioBuffer)) text += "audio-buffer " + std::to_string(settings.audioBuffer) + "\n";
     if (settings.audioBuffered) text += "audio-output buffered\n";
+    // Only what differs from the usual is written, so the file stays as short as the player left it.
+    if (settings.motion != MotionMode::On) text += std::string("motion ") + motionModeName(settings.motion) + "\n";
+    if (!settings.rumble) text += "rumble off\n";
     return text;
 }
 
@@ -46,6 +62,13 @@ bool parseSettings(Settings& settings, const std::string& text) {
             for (Pet pet : kPets) {
                 if (value == petName(pet)) settings.pet = pet;
             }
+        } else if (key == "motion") {
+            for (MotionMode mode : kMotionModes) {
+                if (value == motionModeName(mode)) settings.motion = mode;
+            }
+        } else if (key == "rumble") {
+            if (value == "off") settings.rumble = false;
+            if (value == "on") settings.rumble = true;
         } else if (key == "audio-buffer") {
             // Only sizes the app itself would pick: anything else falls back to the usual one.
             char* end = nullptr;

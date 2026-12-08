@@ -36,6 +36,7 @@ add_library(siu_core STATIC
     src/core/audio_feed.cpp
     src/core/audio_health.cpp
     src/core/drift.cpp
+    src/core/dsp.cpp
     src/core/engine.cpp
     src/core/files.cpp
     src/core/json.cpp
@@ -49,6 +50,7 @@ add_library(siu_core STATIC
     src/core/settings.cpp
     src/core/song_starter.cpp
     src/core/songs.cpp
+    src/core/sway.cpp
     src/core/wav.cpp
 )
 target_include_directories(siu_core PUBLIC src)
@@ -85,10 +87,18 @@ endif()
 
 if(SIU_BUILD_TESTS)
     enable_testing()
-    # The input handling and the sound library have no SDL in them, so they are
-    # tested here as well. The library is built without a network for the tests.
+    # The input handling, the motion sensors, the way sway is played and the
+    # sound library have no SDL in them, so they are tested here as well. The
+    # library is built without a network for the tests.
     find_package(Threads REQUIRED)
-    add_executable(siu-tests tests/tests.cpp src/app/http.cpp src/app/input.cpp src/app/sound_library.cpp)
+    add_executable(siu-tests
+        tests/tests.cpp
+        src/app/http.cpp
+        src/app/input.cpp
+        src/app/motion.cpp
+        src/app/sound_library.cpp
+        src/app/sway_player.cpp
+    )
     target_link_libraries(siu-tests PRIVATE siu_core siu_options Threads::Threads)
     add_test(NAME unit COMMAND siu-tests)
 endif()

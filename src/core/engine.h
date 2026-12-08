@@ -23,6 +23,7 @@
 #include "core/limiter.h"
 #include "core/sample.h"
 #include "core/spsc_queue.h"
+#include "core/sway.h"
 
 namespace siu {
 
@@ -37,10 +38,11 @@ struct Step {
 enum class Bus : int {
     Drums = 0,  // all pads together, whoever plays them
     Drift,      // the ambient machine: drone, bells and haze
+    Sway,       // the instrument for two hands: chords, reeds and their echo
     Click,      // the metronome
     Main,       // everything, before the limiter
 };
-constexpr int kNumBuses = 4;
+constexpr int kNumBuses = 5;
 
 // The gain of a fader level: 0 is silent, kUnityMixLevel is 1. Levels follow
 // a square curve, so the steps sound even: level 4 is about -12 dB, 10 about +4 dB.
@@ -113,6 +115,11 @@ public:
     // Plays under the pads and the sequencer. See core/drift.h.
     Drift& drift() { return drift_; }
     const Drift& drift() const { return drift_; }
+
+    // ---- The instrument for two hands ----------------------------------------
+    // Plays chords and notes in drift's key and scale. See core/sway.h.
+    Sway& sway() { return sway_; }
+    const Sway& sway() const { return sway_; }
 
     // ---- Audio thread -------------------------------------------------------
     // Fills `frames` frames of interleaved stereo float audio at kSampleRate.
@@ -196,6 +203,7 @@ private:
     std::atomic<int> activeVoices_{0};
 
     Drift drift_;
+    Sway sway_{drift_};
 
     // Audio thread only
     std::array<Voice, kMaxVoices + kSpareVoices> voices_;

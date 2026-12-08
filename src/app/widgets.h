@@ -59,8 +59,32 @@ private:
     uint32_t seenRungs_[drift::kMaxRungs] = {};
 };
 
+// The instrument: ten reeds to pluck and strum, eight chords under the d-pad,
+// and controllers that are leaned, raised and shaken to play them.
+class SwayScreen {
+public:
+    bool claim(App& app, Touch& touch);
+    void update(App& app, double dt);
+    void draw(App& app);
+
+    static Rect fieldRect();
+    static Rect chordRect(int slot);       // the eight chord cards, two rows of four
+    static Rect controlRect(int control);  // 0 is the hold chip, then the controls in rows of two
+    static float reedX(int reed);          // where a reed stands in the field
+
+private:
+    float reedFlash_[sway::kNumStrings] = {};  // 1 right after a pluck, fades to 0
+    float reedAge_[sway::kNumStrings] = {};    // seconds since that pluck, for the way it swings
+    uint32_t seenReeds_[sway::kNumStrings] = {};
+    float window_ = 3.0f;  // where the mark around the four reeds under the hand is drawn: it glides
+    // Buttons that went down while zl was held belong to the controls until they come up.
+    uint32_t borrowed_ = 0;
+    uint32_t playing_ = 0;  // the buttons that played in the last frame
+};
+
 // The mixer: a fader for each pad of the current bank, and the group faders
-// for the drums, the ambient machine, the metronome and everything.
+// for the drums, the ambient machine, the instrument, the metronome and
+// everything.
 class MixerScreen {
 public:
     bool claim(App& app, Touch& touch);

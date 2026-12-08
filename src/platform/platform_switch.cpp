@@ -1,9 +1,16 @@
 // Nintendo Switch: buttons and touch come straight from libnx, which gives
 // every button its real name and keeps input independent of SDL's joystick
 // numbering.
+//
+// Motion comes from the sensors in the controllers. A pair of Joy-Cons that
+// is held apart has one in each hand. Attached to the console, or with a
+// controller in one piece, there is a single one. The readings are passed on
+// as they are, see app/input.h for the directions.
 #include "platform/platform.h"
 
 #include <malloc.h>
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -12,12 +19,203 @@
 #include <switch.h>
 
 #include "core/config.h"
+#include "core/log.h"
 
 namespace siu {
 namespace platform {
 namespace {
 
 PadState pad;
+
+// ---- Motion sensors ----
+
+// One for each way the controllers can be held.
+enum SensorPlace { kConsoleSensor = 0, kWholeSensor, kLeftSensor, kRightSensor, kSensorPlaces };
+HidSixAxisSensorHandle sensors[kSensorPlaces];
+bool sensorRuns[kSensorPlaces] = {};
+u64 lastReading[kSensorPlaces] = {};
+int staleFrames[kSensorPlaces] = {};  // frames in a row without a new reading
+constexpr int kStaleFrames = 30;      // half a second: what a sensor said before that is not believed any more
+
+// Starts the sensors that do not run yet. It is called again when the
+// controllers change, in case one could not be started while its controller
+// was not there.
+void startSensors() {
+    const bool console = R_SUCCEEDED(
+        hidGetSixAxisSensorHandles(&sensors[kConsoleSensor], 1, HidNpadIdType_Handheld, HidNpadStyleTag_NpadHandheld));
+    const bool whole = R_SUCCEEDED(
+        hidGetSixAxisSensorHandles(&sensors[kWholeSensor], 1, HidNpadIdType_No1, HidNpadStyleTag_NpadFullKey));
+    // The pair gives two handles in one call: the left Joy-Con, then the right one.
+    const bool pair = R_SUCCEEDED(
+        hidGetSixAxisSensorHandles(&sensors[kLeftSensor], 2, HidNpadIdType_No1, HidNpadStyleTag_NpadJoyDual));
+    const bool found[kSensorPlaces] = {console, whole, pair, pair};
+    for (int place = 0; place < kSensorPlaces; ++place) {
+        if (sensorRuns[place]) continue;
+        sensorRuns[place] = found[place] && R_SUCCEEDED(hidStartSixAxisSensor(sensors[place]));
+    }
+}
+
+void stopSensors() {
+    for (int place = 0; place < kSensorPlaces; ++place) {
+        if (sensorRuns[place]) hidStopSixAxisSensor(sensors[place]);
+        sensorRuns[place] = false;
+    }
+}
+
+// Copies the readings of one sensor that are new since the last frame, the oldest first.
+void readSensor(int place, MotionInput& out) {
+    if (!sensorRuns[place]) return;
+    HidSixAxisSensorState states[kMaxMotionSamples] = {};
+    const size_t total = hidGetSixAxisSensorStates(sensors[place], states, kMaxMotionSamples);
+    if (total == 0) return;
+    // The newest reading comes first, and every reading has a number.
+    const HidSixAxisSensorState& newest = states[0];
+    if (newest.sampling_number < lastReading[place]) lastReading[place] = 0;  // the count started over
+    size_t fresh = 0;
+    while (fresh < total && states[fresh].sampling_number > lastReading[place]) ++fresh;
+    staleFrames[place] = fresh > 0 ? 0 : std::min(staleFrames[place] + 1, kStaleFrames + 1);
+    // A sensor that is there says so. One that does not say so is still believed
+    // while it feels a pull and keeps delivering new readings. The last readings
+    // of a controller that went away do not do that for long.
+    const bool connected = newest.attributes & HidSixAxisSensorAttribute_IsConnected;
+    const bool pulled = newest.acceleration.x != 0.0f || newest.acceleration.y != 0.0f || newest.acceleration.z != 0.0f;
+    if (!connected && (!pulled || staleFrames[place] > kStaleFrames)) {
+        lastReading[place] = newest.sampling_number;
+        return;
+    }
+    out.present = true;
+    for (size_t i = fresh; i-- > 0;) {
+        MotionSample& sample = out.samples[out.count++];
+        sample.accel[0] = states[i].acceleration.x;
+        sample.accel[1] = states[i].acceleration.y;
+        sample.accel[2] = states[i].acceleration.z;
+        sample.gyro[0] = states[i].angular_velocity.x;
+        sample.gyro[1] = states[i].angular_velocity.y;
+        sample.gyro[2] = states[i].angular_velocity.z;
+    }
+    lastReading[place] = newest.sampling_number;
+}
+
+// ---- The buzz in the hand ----
+
+// The same three ways of holding: each has a left and a right motor.
+enum BuzzPlace { kConsoleBuzz = 0, kWholeBuzz, kPairBuzz, kBuzzPlaces };
+HidVibrationDeviceHandle motors[kBuzzPlaces][2];
+bool motorsReady[kBuzzPlaces] = {};
+
+struct Buzz {
+    float strength = 0.0f;
+    float hertz = 160.0f;
+    float age = 0.0f;  // seconds
+    bool active = false;
+};
+Buzz buzzes[2];
+bool buzzing = false;  // a motor was told to move and has not been told to stop
+u64 buzzTick = 0;
+
+constexpr float kBuzzTime = 0.045f;  // seconds in which a buzz falls to about a third
+constexpr float kBuzzLimit = 0.6f;   // of what the motors can do: more rattles
+const HidVibrationValue kBuzzStop = {0.0f, 160.0f, 0.0f, 320.0f};
+
+// Gets the motors ready that are not yet. Like the sensors, they get another try when the controllers change.
+void startMotors() {
+    const HidNpadIdType ids[kBuzzPlaces] = {HidNpadIdType_Handheld, HidNpadIdType_No1, HidNpadIdType_No1};
+    const HidNpadStyleTag styles[kBuzzPlaces] = {HidNpadStyleTag_NpadHandheld, HidNpadStyleTag_NpadFullKey,
+                                                 HidNpadStyleTag_NpadJoyDual};
+    for (int place = 0; place < kBuzzPlaces; ++place) {
+        if (motorsReady[place]) continue;
+        motorsReady[place] = R_SUCCEEDED(hidInitializeVibrationDevices(motors[place], 2, ids[place], styles[place]));
+    }
+}
+
+void stopMotors() {
+    const HidVibrationValue still[2] = {kBuzzStop, kBuzzStop};
+    for (int place = 0; place < kBuzzPlaces; ++place) {
+        if (motorsReady[place]) hidSendVibrationValues(motors[place], still, 2);
+    }
+    buzzing = false;
+}
+
+// Which of the three the player holds right now, -1 for none.
+int heldPlace(u32 style) {
+    if (style & HidNpadStyleTag_NpadJoyDual) return kPairBuzz;
+    if (style & HidNpadStyleTag_NpadFullKey) return kWholeBuzz;
+    if (style & HidNpadStyleTag_NpadHandheld) return kConsoleBuzz;
+    return -1;
+}
+
+// Lets the buzzes die away: called once a frame.
+void updateBuzz(u32 style) {
+    const u64 now = armGetSystemTick();
+    const float seconds = std::min(0.1f, static_cast<float>(armTicksToNs(now - buzzTick)) * 1e-9f);
+    buzzTick = now;
+
+    HidVibrationValue values[2] = {kBuzzStop, kBuzzStop};
+    bool any = false;
+    for (int hand = 0; hand < 2; ++hand) {
+        Buzz& buzz = buzzes[hand];
+        if (!buzz.active) continue;
+        const float level = buzz.strength * std::exp(-buzz.age / kBuzzTime);
+        buzz.age += seconds;
+        if (level < 0.012f) {
+            buzz.active = false;
+            continue;
+        }
+        // A motor has two voices. The pitch goes to the low one and its octave, softer, to the high one.
+        values[hand].amp_low = level;
+        values[hand].freq_low = buzz.hertz;
+        values[hand].amp_high = level * 0.5f;
+        values[hand].freq_high = buzz.hertz * 2.0f;
+        any = true;
+    }
+    if (!any) {
+        if (buzzing) stopMotors();
+        return;
+    }
+    const int place = heldPlace(style);
+    if (place < 0 || !motorsReady[place]) return;
+    hidSendVibrationValues(motors[place], values, 2);
+    buzzing = true;
+}
+
+// Says in the log which controllers the player holds, when that changes. Whoever
+// reads the log of a console they cannot see needs to know what the motion
+// was read from. A few lines at most: controllers come and go.
+void noteControllers(u32 style, u32 attributes) {
+    static int lastKind = -1;
+    static int notes = 0;
+    const bool left = attributes & HidNpadAttribute_IsLeftConnected;
+    const bool right = attributes & HidNpadAttribute_IsRightConnected;
+    int kind = 0;
+    const char* name = "none";
+    if (style & HidNpadStyleTag_NpadJoyDual) {
+        kind = 3 + (left ? 1 : 0) + (right ? 2 : 0);
+        name = left && right ? "a pair of joy-cons held apart"
+                             : (left ? "the left joy-con alone"
+                                     : (right ? "the right joy-con alone" : "joy-cons that do not say which"));
+    } else if (style & HidNpadStyleTag_NpadFullKey) {
+        kind = 2;
+        name = "a controller in one piece";
+    } else if (style & HidNpadStyleTag_NpadHandheld) {
+        kind = 1;
+        name = "the console's own";
+    }
+    if (kind == lastKind) return;
+    const bool first = lastKind < 0;
+    lastKind = kind;
+    // Other controllers than before: a sensor or a motor that could not be started for lack of them may start now.
+    startSensors();
+    startMotors();
+    if (first) {
+        const auto word = [](bool ok) { return ok ? "yes" : "no"; };
+        logLine("controllers: motion sensors started for the console %s, a controller in one piece %s, joy-cons %s",
+                word(sensorRuns[kConsoleSensor]), word(sensorRuns[kWholeSensor]),
+                word(sensorRuns[kLeftSensor] && sensorRuns[kRightSensor]));
+        logLine("controllers: motors started for the console %s, a controller in one piece %s, joy-cons %s",
+                word(motorsReady[kConsoleBuzz]), word(motorsReady[kWholeBuzz]), word(motorsReady[kPairBuzz]));
+    }
+    if (notes++ < 10) logLine("controllers: %s", name);
+}
 
 struct ButtonMap {
     u64 native;
@@ -46,9 +244,14 @@ void init() {
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     padInitializeDefault(&pad);
     hidInitializeTouchScreen();
+    startSensors();
+    startMotors();
+    buzzTick = armGetSystemTick();
 }
 
 void shutdown() {
+    stopMotors();
+    stopSensors();
     appletSetMediaPlaybackState(false);
     socketExit();
 }
@@ -82,6 +285,37 @@ void readInput(RawInput& input) {
             point.y = static_cast<float>(touch.touches[i].y);
         }
     }
+
+    // Motion. A pair held apart has a sensor in each hand. Otherwise there is
+    // one: in a controller in one piece if there is one, else in the console.
+    const u32 style = padGetStyleSet(&pad);
+    const u32 attributes = padGetAttributes(&pad);
+    noteControllers(style, attributes);
+    if (style & HidNpadStyleTag_NpadJoyDual) {
+        // A Joy-Con that is not connected is not asked. If neither says it is, both are: the sensors know best.
+        const bool leftThere = attributes & HidNpadAttribute_IsLeftConnected;
+        const bool rightThere = attributes & HidNpadAttribute_IsRightConnected;
+        if (leftThere || !rightThere) readSensor(kLeftSensor, input.motion[0]);
+        if (rightThere || !leftThere) readSensor(kRightSensor, input.motion[1]);
+    } else if (style & HidNpadStyleTag_NpadFullKey) {
+        readSensor(kWholeSensor, input.motion[1]);
+    } else if (style & HidNpadStyleTag_NpadHandheld) {
+        readSensor(kConsoleSensor, input.motion[1]);
+    }
+    updateBuzz(style);
+}
+
+void buzz(int hand, float strength, float hertz) {
+    if (hand < 0 || hand > 1 || !(strength > 0.0f) || !(hertz > 1.0f) || !std::isfinite(hertz)) return;
+    // The little weights in a controller swing best between 110 and 220 Hz:
+    // the pitch is moved there by octaves, so it is still the note.
+    while (hertz >= 220.0f) hertz *= 0.5f;
+    while (hertz < 110.0f) hertz *= 2.0f;
+    Buzz& target = buzzes[hand];
+    target.strength = std::min(1.0f, strength) * kBuzzLimit;
+    target.hertz = hertz;
+    target.age = 0.0f;
+    target.active = true;
 }
 
 std::string dataDirectory() { return "sdmc:/switch/switch-it-up/"; }

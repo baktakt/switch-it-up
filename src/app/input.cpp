@@ -45,8 +45,11 @@ void Input::update(const RawInput& raw, double dt) {
     if ((held_ & Button::Down) || raw.leftY > kStickThreshold) y = 1;
     stepX_ = repeatX_.update(x, dt);
     stepY_ = repeatY_.update(y, dt);
+    leftX_ = raw.leftX;
+    leftY_ = raw.leftY;
     rightX_ = raw.rightX;
     rightY_ = raw.rightY;
+    for (int sensor = 0; sensor < kNumMotionSensors; ++sensor) motion_[sensor] = raw.motion[sensor];
 
     // Touches that ended last frame are gone now.
     touches_.erase(std::remove_if(touches_.begin(), touches_.end(), [](const Touch& t) { return t.ended; }),

@@ -10,9 +10,17 @@
 //   minus        tab or backspace
 //   stick clicks t (left), y (right)
 //   quit         escape
+//
+// Motion: a controller with motion sensors is read like a Joy-Con. Without
+// one the mouse stands in for a hand. While the right button is down, moving
+// the mouse sideways leans the right hand and moving it up raises it, both
+// counted from where the button went down. The middle button does the same
+// for the left hand, and the wheel shakes the hand.
 #include "platform/platform.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <thread>
@@ -50,6 +58,95 @@ struct Finger {
 };
 Finger fingers[kMaxTouches];
 int fingerCount = 0;
+
+// A hand that is not there, moved with the mouse. It reports what the sensor
+// of a Joy-Con would: which way is down, and how fast the hand turns.
+struct MouseHand {
+    bool used = false;  // the mouse played a hand once: from then on both hands are there
+    bool down = false;
+    float startX = 0.0f, startY = 0.0f;
+    float lean = 0.0f, raise = 0.0f;  // radians, where the hand is now
+    float before[3] = {0.0f, 0.0f, -1.0f};
+    float shake = 0.0f;  // 0..1, set by the wheel and dying away
+    double time = 0.0;
+};
+MouseHand mouseHands[kNumMotionSensors];  // 0: the left hand (middle button), 1: the right hand (right button)
+Uint64 motionTick = 0;
+bool controllerMoves = false;  // the controller has motion sensors and they are switched on
+
+constexpr float kTwoPi = 6.28318530717958647692f;
+constexpr float kMouseLean = 0.66f / 300.0f;   // radians a pixel: 300 pixels reach the last reed
+constexpr float kMouseRaise = 0.56f / 200.0f;  // and 200 pixels are all of the brightness
+constexpr float kMouseHandTime = 0.04f;        // seconds: a hand has weight
+constexpr int kMouseReadings = 3;              // a frame, about what a console delivers
+
+void readMouseHand(MouseHand& hand, MotionInput& out, float seconds) {
+    if (!hand.used) return;
+    // Let go, the hand comes back to where it rested.
+    const float leanTarget = hand.down ? std::max(-1.2f, std::min(1.2f, (mouseX - hand.startX) * kMouseLean)) : 0.0f;
+    const float raiseTarget = hand.down ? std::max(-1.2f, std::min(1.2f, (hand.startY - mouseY) * kMouseRaise)) : 0.0f;
+    const float step = std::max(0.001f, seconds / static_cast<float>(kMouseReadings));
+    const float follow = 1.0f - std::exp(-step / kMouseHandTime);
+    out.present = true;
+    out.count = kMouseReadings;
+    for (int i = 0; i < kMouseReadings; ++i) {
+        hand.lean += (leanTarget - hand.lean) * follow;
+        hand.raise += (raiseTarget - hand.raise) * follow;
+        const float now[3] = {std::sin(hand.lean) * std::cos(hand.raise), -std::sin(hand.raise),
+                              -std::cos(hand.lean) * std::cos(hand.raise)};
+        // Seen from the sensor "down" moves by down x turn, so the turn is its change x down.
+        const float change[3] = {(now[0] - hand.before[0]) / step, (now[1] - hand.before[1]) / step,
+                                 (now[2] - hand.before[2]) / step};
+        const float turn[3] = {change[1] * now[2] - change[2] * now[1], change[2] * now[0] - change[0] * now[2],
+                               change[0] * now[1] - change[1] * now[0]};
+        hand.time += step;
+        // A shaken hand is pulled about much harder than the earth pulls.
+        const float pull =
+            1.0f + 2.4f * hand.shake * std::sin(static_cast<float>(std::fmod(hand.time * 9.0, 1.0)) * kTwoPi);
+        MotionSample& sample = out.samples[i];
+        for (int axis = 0; axis < 3; ++axis) {
+            sample.accel[axis] = now[axis] * pull;
+            sample.gyro[axis] = turn[axis] / kTwoPi;
+            hand.before[axis] = now[axis];
+        }
+        hand.shake *= std::exp(-step / 0.25f);
+    }
+}
+
+void openController(int which) {
+    controller = SDL_GameControllerOpen(which);
+    controllerMoves = false;
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+    controllerMoves = controller && SDL_GameControllerHasSensor(controller, SDL_SENSOR_ACCEL) &&
+                      SDL_GameControllerHasSensor(controller, SDL_SENSOR_GYRO) &&
+                      SDL_GameControllerSetSensorEnabled(controller, SDL_SENSOR_ACCEL, SDL_TRUE) == 0 &&
+                      SDL_GameControllerSetSensorEnabled(controller, SDL_SENSOR_GYRO, SDL_TRUE) == 0;
+#endif
+}
+
+// SDL reports a controller's motion with y up and z towards the player, the
+// pull as what a table pushes back with in m/s2 and the turning in radians a
+// second. The app wants it the way a console reports it, see app/input.h.
+void readControllerMotion(MotionInput& out) {
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+    if (!controller || !controllerMoves) return;
+    float pull[3] = {}, turn[3] = {};
+    if (SDL_GameControllerGetSensorData(controller, SDL_SENSOR_ACCEL, pull, 3) != 0) return;
+    if (SDL_GameControllerGetSensorData(controller, SDL_SENSOR_GYRO, turn, 3) != 0) return;
+    if (pull[0] == 0.0f && pull[1] == 0.0f && pull[2] == 0.0f) return;  // no reading yet
+    out.present = true;
+    out.count = 1;
+    MotionSample& sample = out.samples[0];
+    sample.accel[0] = -pull[0] / SDL_STANDARD_GRAVITY;
+    sample.accel[1] = pull[2] / SDL_STANDARD_GRAVITY;
+    sample.accel[2] = -pull[1] / SDL_STANDARD_GRAVITY;
+    sample.gyro[0] = turn[0] / kTwoPi;
+    sample.gyro[1] = -turn[2] / kTwoPi;
+    sample.gyro[2] = turn[1] / kTwoPi;
+#else
+    (void)out;
+#endif
+}
 
 uint32_t buttonForKey(SDL_Keycode key) {
     switch (key) {
@@ -188,6 +285,7 @@ bool acceleratedDrawing() { return accelerated; }
 void shutdown() {
     if (controller) SDL_GameControllerClose(controller);
     controller = nullptr;
+    controllerMoves = false;
     SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
 }
 
@@ -206,13 +304,32 @@ void handleEvent(const SDL_Event& event) {
             break;
         }
         case SDL_MOUSEBUTTONDOWN:
-        case SDL_MOUSEBUTTONUP:
+        case SDL_MOUSEBUTTONUP: {
+            const bool down = event.type == SDL_MOUSEBUTTONDOWN;
+            mouseX = static_cast<float>(event.button.x);
+            mouseY = static_cast<float>(event.button.y);
             if (event.button.button == SDL_BUTTON_LEFT) {
-                mouseDown = event.type == SDL_MOUSEBUTTONDOWN;
-                mouseX = static_cast<float>(event.button.x);
-                mouseY = static_cast<float>(event.button.y);
+                mouseDown = down;
+            } else if (event.button.button == SDL_BUTTON_RIGHT || event.button.button == SDL_BUTTON_MIDDLE) {
+                MouseHand& hand = mouseHands[event.button.button == SDL_BUTTON_RIGHT ? 1 : 0];
+                hand.down = down;
+                if (down) {
+                    // From now on there are two hands, as with a pair of Joy-Cons: the other one rests.
+                    for (MouseHand& each : mouseHands) each.used = true;
+                    // Counted from here, but a hand that is still on its way back is not put down again.
+                    hand.startX = mouseX - hand.lean / kMouseLean;
+                    hand.startY = mouseY + hand.raise / kMouseRaise;
+                }
             }
             break;
+        }
+        case SDL_MOUSEWHEEL: {
+            // The wheel shakes the hand that is held, or the right one.
+            MouseHand& hand = mouseHands[mouseHands[0].down && !mouseHands[1].down ? 0 : 1];
+            for (MouseHand& each : mouseHands) each.used = true;
+            hand.shake = 1.0f;
+            break;
+        }
         case SDL_MOUSEMOTION:
             mouseX = static_cast<float>(event.motion.x);
             mouseY = static_cast<float>(event.motion.y);
@@ -235,13 +352,14 @@ void handleEvent(const SDL_Event& event) {
         }
         case SDL_FINGERUP: removeFinger(event.tfinger.fingerId); break;
         case SDL_CONTROLLERDEVICEADDED:
-            if (!controller) controller = SDL_GameControllerOpen(event.cdevice.which);
+            if (!controller) openController(event.cdevice.which);
             break;
         case SDL_CONTROLLERDEVICEREMOVED:
             if (controller &&
                 SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(controller)) == event.cdevice.which) {
                 SDL_GameControllerClose(controller);
                 controller = nullptr;
+                controllerMoves = false;
             }
             break;
         default: break;
@@ -269,6 +387,33 @@ void readInput(RawInput& input) {
         point.x = fingers[i].x;
         point.y = fingers[i].y;
     }
+
+    // Motion: a controller that has sensors is the one sensor there is. A hand the mouse moves comes first.
+    const Uint64 now = SDL_GetPerformanceCounter();
+    const float seconds =
+        motionTick == 0
+            ? 1.0f / 60.0f
+            : std::min(0.1f, static_cast<float>(now - motionTick) / static_cast<float>(SDL_GetPerformanceFrequency()));
+    motionTick = now;
+    readControllerMotion(input.motion[1]);
+    for (int hand = 0; hand < kNumMotionSensors; ++hand) {
+        if (!mouseHands[hand].used) continue;
+        input.motion[hand] = MotionInput();
+        readMouseHand(mouseHands[hand], input.motion[hand], seconds);
+    }
+}
+
+void buzz(int hand, float strength, float hertz) {
+    (void)hertz;  // these motors have one pitch each
+#if SDL_VERSION_ATLEAST(2, 0, 9)
+    if (!controller || !(strength > 0.0f)) return;
+    // The heavy motor sits in the left grip, the light one in the right.
+    const Uint16 amount = static_cast<Uint16>(std::min(1.0f, strength) * 40000.0f);
+    SDL_GameControllerRumble(controller, hand == 0 ? amount : 0, hand == 0 ? 0 : amount, 90);
+#else
+    (void)hand;
+    (void)strength;
+#endif
 }
 
 std::string dataDirectory() {

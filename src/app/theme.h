@@ -12,7 +12,7 @@
 
 namespace siu {
 
-enum class Module { Pads, Sequencer, Drift, Mixer };
+enum class Module { Pads, Sequencer, Drift, Sway, Mixer };
 
 namespace theme {
 
@@ -35,12 +35,14 @@ constexpr Color kMustard = rgb(0xF2B822);
 constexpr Color kMint = rgb(0x2FCF9A);
 constexpr Color kViolet = rgb(0x8B5CF6);
 constexpr Color kPink = rgb(0xFF7EB6);
+constexpr Color kLime = rgb(0xA3D93A);
 
 constexpr Color moduleColor(Module module) {
     switch (module) {
         case Module::Pads: return kTomato;
         case Module::Sequencer: return kSky;
         case Module::Drift: return kPink;
+        case Module::Sway: return kLime;
         case Module::Mixer: return kMint;
     }
     return kTomato;
@@ -50,6 +52,11 @@ constexpr Color moduleColor(Module module) {
 constexpr Color kNight = rgb(0x24223A);
 constexpr Color kNightLine = rgb(0x3A3756);
 constexpr Color kFirefly = rgb(0xFFE27A);
+// The reeds of the sway screen stand in the same night.
+constexpr Color kReed = rgb(0x5E7A4E);       // the stalks
+constexpr Color kReedHead = rgb(0x8E8672);   // their heads, unless they carry the root of the chord
+constexpr Color kMoon = rgb(0xF6EFD9);       // the moon that shows the chord
+constexpr Color kNightType = rgb(0x8F8AA8);  // quiet type on the night
 
 constexpr Color tagColor(SoundTag tag) {
     switch (tag) {

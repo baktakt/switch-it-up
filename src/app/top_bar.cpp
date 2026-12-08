@@ -14,15 +14,16 @@ constexpr float kHeight = kChipHeight;
 constexpr float kRadius = 20.0f;
 constexpr float kLine = 3.0f;
 
-constexpr Rect kTabPads = {28.0f, kTop, 86.0f, kHeight};
-constexpr Rect kTabSequencer = {120.0f, kTop, 72.0f, kHeight};
-constexpr Rect kTabDrift = {198.0f, kTop, 82.0f, kHeight};
-constexpr Rect kTabMixer = {286.0f, kTop, 72.0f, kHeight};
-constexpr Rect kPlay = {370.0f, kTop, 68.0f, kHeight};
-constexpr Rect kRecord = {444.0f, kTop, 68.0f, kHeight};
-constexpr Rect kTempo = {524.0f, kTop, 134.0f, kHeight};
-constexpr Rect kSwing = {664.0f, kTop, 134.0f, kHeight};
-constexpr Rect kPattern = {804.0f, kTop, 134.0f, kHeight};
+constexpr Rect kTabPads = {28.0f, kTop, 80.0f, kHeight};
+constexpr Rect kTabSequencer = {114.0f, kTop, 64.0f, kHeight};
+constexpr Rect kTabDrift = {184.0f, kTop, 74.0f, kHeight};
+constexpr Rect kTabSway = {264.0f, kTop, 78.0f, kHeight};
+constexpr Rect kTabMixer = {348.0f, kTop, 64.0f, kHeight};
+constexpr Rect kPlay = {424.0f, kTop, 62.0f, kHeight};
+constexpr Rect kRecord = {492.0f, kTop, 62.0f, kHeight};
+constexpr Rect kTempo = {566.0f, kTop, 120.0f, kHeight};
+constexpr Rect kSwing = {692.0f, kTop, 120.0f, kHeight};
+constexpr Rect kPattern = {818.0f, kTop, 120.0f, kHeight};
 constexpr Rect kBank = {944.0f, kTop, 124.0f, kHeight};
 constexpr Rect kHelp = {1080.0f, kTop, 68.0f, kHeight};
 constexpr Rect kMascot = {1160.0f, 18.0f, 92.0f, 84.0f};
@@ -31,9 +32,9 @@ constexpr float kRepeatDelay = 0.4f;
 constexpr float kRepeatInterval = 0.06f;
 constexpr float kMascotHold = 0.6f;  // a finger resting this long on the mascot opens the picker
 
-// Chips are a little taller to the finger than to the eye.
+// Chips are a little taller to the finger than to the eye, and reach into the gaps between them.
 bool hit(const Rect& chip, const Touch& touch) {
-    const Rect target = {chip.x - 4.0f, 14.0f, chip.w + 8.0f, 90.0f};
+    const Rect target = {chip.x - 3.0f, 14.0f, chip.w + 6.0f, 90.0f};
     return target.contains(touch.x, touch.y);
 }
 
@@ -81,6 +82,9 @@ bool TopBar::claim(App& app, Touch& touch) {
     } else if (hit(kTabDrift, touch)) {
         touch.zone = Zone::TabDrift;
         app.setModule(Module::Drift);
+    } else if (hit(kTabSway, touch)) {
+        touch.zone = Zone::TabSway;
+        app.setModule(Module::Sway);
     } else if (hit(kTabMixer, touch)) {
         touch.zone = Zone::TabMixer;
         app.setModule(Module::Mixer);
@@ -146,10 +150,14 @@ void TopBar::draw(App& app) {
     drawTab(canvas, kTabPads, "pads", ui.module == Module::Pads, kTomato);
     drawTab(canvas, kTabSequencer, "seq", ui.module == Module::Sequencer, kSky);
     drawTab(canvas, kTabDrift, "drift", ui.module == Module::Drift, kPink);
+    drawTab(canvas, kTabSway, "sway", ui.module == Module::Sway, kLime);
     drawTab(canvas, kTabMixer, "mix", ui.module == Module::Mixer, kMint);
-    // A small dot on the tab tells that the drone plays while you are elsewhere.
+    // A small dot on the tab tells that the drone plays while you are elsewhere, or that sway holds a chord.
     if (engine.drift().on() && ui.module != Module::Drift) {
-        canvas.circle(kTabDrift.right() - 14.0f, kTabDrift.y + 14.0f, 6.0f, kPink);
+        canvas.circle(kTabDrift.right() - 13.0f, kTabDrift.y + 13.0f, 6.0f, kPink);
+    }
+    if (engine.sway().chordHeld() && ui.module != Module::Sway) {
+        canvas.circle(kTabSway.right() - 13.0f, kTabSway.y + 13.0f, 6.0f, kLime);
     }
 
     // Play / stop

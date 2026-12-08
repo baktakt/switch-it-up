@@ -25,12 +25,15 @@ add_executable(switch-it-up
     main.cpp
     mascot.cpp
     mixer_screen.cpp
+    motion.cpp
     pads_screen.cpp
     sequencer_screen.cpp
     songs_panel.cpp
     sound_bank.cpp
     sound_browser.cpp
     sound_library.cpp
+    sway_player.cpp
+    sway_screen.cpp
     top_bar.cpp
     ${SIU_PLATFORM_SOURCE}
 )
