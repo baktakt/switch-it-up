@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "app/http.h"
+#include "app/mascot.h"
 #include "app/widgets.h"
 #include "core/drift.h"
 #include "platform/platform.h"
@@ -154,7 +155,10 @@ void SongsPanel::open(App& app) {
     if (app.keys().songStarter()) app.library().refreshIndex();
 }
 
-void SongsPanel::close() { open_ = false; }
+void SongsPanel::close() {
+    open_ = false;
+    pretendWriting_ = false;
+}
 
 void SongsPanel::refresh(App& app) {
     songs_ = app.songNames();
@@ -222,6 +226,14 @@ void SongsPanel::showPlan(App& app, const StarterPlan& plan, const std::string& 
     plan_ = plan;
     havePlan_ = true;
     error_.clear();
+}
+
+void SongsPanel::showWriting(const std::string& prompt, double since) {
+    prompt_ = prompt;
+    havePlan_ = false;
+    error_.clear();
+    jobStarted_ = since;
+    pretendWriting_ = true;
 }
 
 bool SongsPanel::claim(App& app, Touch& touch) {
@@ -303,8 +315,79 @@ void SongsPanel::update(App& app, double) {
     }
 }
 
+// While Claude writes, the mascot the player picked writes too: it bobs along,
+// a pencil scribbles line after line on a notepad and notes float up from it.
+void SongsPanel::drawSongwriter(App& app, float cx, float cy) {
+    Canvas& canvas = app.canvas();
+    const double time = app.ui.time;
+    const Color accent = app.accent();
+
+    MascotPose pose;
+    pose.playing = true;  // nods along while it thinks
+    pose.beat = static_cast<float>(std::fmod(time * 1.6, 1.0));
+    pose.time = time;
+    MascotState state = app.ui.mascot;
+    state.mouth = 0.5f + 0.5f * static_cast<float>(std::sin(time * 5.0));  // hums
+    state.lookX = 0.6f;                                                    // at the notepad
+    state.lookY = 0.5f;
+    drawMascot(canvas, app.ui.pet, state, pose, accent, cx, cy, 6.0f);
+
+    // The notepad, on the right of the mascot.
+    const Rect pad = {cx + 76.0f, cy - 58.0f, 150.0f, 126.0f};
+    canvas.outlineRoundRect(pad, 10.0f, 3.0f, kInk, kWhite);
+    for (int ring = 0; ring < 5; ++ring) {
+        canvas.circle(pad.x + 22.0f + 26.0f * static_cast<float>(ring), pad.y, 5.0f, kInkSoft);
+    }
+
+    // Line after line of scribble. A page holds four, then a new page starts.
+    constexpr int kLines = 4;
+    constexpr double kSecondsPerLine = 1.6;
+    const double written = std::fmod(time / kSecondsPerLine, static_cast<double>(kLines + 1));
+    const int fullLines = static_cast<int>(written);
+    const float partial = static_cast<float>(written - fullLines);
+    const float left = pad.x + 16.0f;
+    const float width = pad.w - 32.0f;
+    float tipX = left, tipY = pad.y + 30.0f;
+    for (int line = 0; line < kLines && line <= fullLines; ++line) {
+        const float y = pad.y + 30.0f + 24.0f * static_cast<float>(line);
+        const float length = line < fullLines ? width : width * partial;
+        // A wavy line drawn as short strokes: handwriting from far away.
+        const int strokes = static_cast<int>(length / 6.0f);
+        for (int i = 0; i < strokes; ++i) {
+            const float x1 = left + 6.0f * static_cast<float>(i);
+            const float wobble1 = 3.0f * static_cast<float>(std::sin(x1 * 0.45f + line * 1.7f));
+            const float wobble2 = 3.0f * static_cast<float>(std::sin((x1 + 6.0f) * 0.45f + line * 1.7f));
+            canvas.line(x1, y + wobble1, x1 + 6.0f, y + wobble2, 3.0f, line % 2 ? kInkSoft : kInk);
+        }
+        if (line == fullLines || line == kLines - 1) {
+            tipX = left + length;
+            tipY = y;
+        }
+    }
+
+    // The pencil, its tip on the end of the line being written.
+    const float jiggle = 2.0f * static_cast<float>(std::sin(time * 30.0));
+    tipY += jiggle;
+    canvas.line(tipX + 4.0f, tipY - 6.0f, tipX + 30.0f, tipY - 40.0f, 9.0f, kMustard);
+    canvas.line(tipX + 26.0f, tipY - 35.0f, tipX + 32.0f, tipY - 43.0f, 9.0f, kPink);  // the eraser
+    canvas.line(tipX, tipY, tipX + 5.0f, tipY - 7.0f, 4.0f, kInk);
+
+    // Notes float up from the page and fade.
+    for (int note = 0; note < 3; ++note) {
+        const double phase = std::fmod(time * 0.45 + note / 3.0, 1.0);
+        const float rise = static_cast<float>(phase);
+        const float x = pad.right() + 22.0f + 16.0f * static_cast<float>(std::sin(phase * 6.0 + note * 2.0));
+        const float y = pad.y + 70.0f - 120.0f * rise;
+        const uint8_t alpha = static_cast<uint8_t>(255.0f * (1.0f - rise));
+        const Color color = (note == 1 ? accent : kInk).withAlpha(alpha);
+        canvas.ellipse(x, y, 7.0f, 5.5f, color);
+        canvas.line(x + 6.0f, y, x + 6.0f, y - 24.0f, 3.0f, color);
+        if (note != 1) canvas.line(x + 6.0f, y - 24.0f, x + 15.0f, y - 16.0f, 3.0f, color);
+    }
+}
+
 std::string SongsPanel::starterStatus(App& app) const {
-    if (job_.running()) {
+    if (writing()) {
         const int seconds = static_cast<int>(app.ui.time - jobStarted_);
         const int dots = static_cast<int>(app.ui.time * 3.0) % 4;
         return std::string(app.keys().splice() ? "claude is digging through splice" : "claude is writing") +
@@ -345,7 +428,7 @@ void SongsPanel::draw(App& app) {
                             kPrompt.y + 26.0f + 33.0f * static_cast<float>(i), kInk);
             }
         }
-        const bool busy = job_.running();
+        const bool busy = writing();
         drawButton(canvas, kMake, busy ? "making" : (prompt_.empty() ? "type" : "make it"), "y", accent, !busy);
         if (busy) {
             const float pulse = 0.5f + 0.5f * static_cast<float>(std::sin(app.ui.time * 6.0));
@@ -359,7 +442,9 @@ void SongsPanel::draw(App& app) {
                         error_.empty() || busy ? kInkSoft : kTomato);
         }
 
-        if (havePlan_) {
+        if (busy) {
+            drawSongwriter(app, kLeft + 120.0f, kPlanTop + 92.0f);
+        } else if (havePlan_) {
             float y = kPlanTop;
             canvas.text(Font::Label, kTextTitle, canvas.fitText(Font::Label, kTextTitle, plan_.name, kPrompt.w), kLeft,
                         y, kInk);

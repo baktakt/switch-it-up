@@ -30,6 +30,7 @@ PICTURES = {
     "14b-sway-playing": "sway",
     "15-mixer": "mixer",
     "20-songs": "songs",
+    "20c-song-starter-writing-cat": "song-writing",
     "21-song-starter": "song-starter",
 }
 

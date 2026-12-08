@@ -72,6 +72,12 @@ The app loads it into the pads and the sequencer, so + plays it at once. The
 drone of drift is tuned to the same key, and turned on when the style asks
 for it.
 
+While Claude writes, your mascot (the dog, the cat or the boombox you
+picked) writes along: it nods, a pencil scribbles line after line on a
+notepad and notes float up from the page.
+
+![The cat writing a song while Claude works](images/song-writing.png)
+
 The beat lands on fixed pads, so you know where to find every part:
 
 | Part | Pad |

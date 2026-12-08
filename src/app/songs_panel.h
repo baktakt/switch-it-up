@@ -55,6 +55,8 @@ public:
 
     // For the tour: show what an answer of the song starter looks like.
     void showPlan(App& app, const StarterPlan& plan, const std::string& prompt);
+    // For the tour: look as if Claude were writing, without sending anything.
+    void showWriting(const std::string& prompt, double since);
 
     static Rect promptRect();
     static Rect makeRect();
@@ -70,6 +72,8 @@ private:
     void makeSong(App& app);
     void scrollToCursor();
     std::string starterStatus(App& app) const;
+    bool writing() const { return job_.running() || pretendWriting_; }
+    void drawSongwriter(App& app, float cx, float cy);
 
     bool open_ = false;
     std::vector<std::string> songs_;
@@ -79,6 +83,7 @@ private:
     std::string prompt_;
     StarterJob job_;
     double jobStarted_ = 0.0;
+    bool pretendWriting_ = false;
     std::string error_;
     bool havePlan_ = false;
     StarterPlan plan_;

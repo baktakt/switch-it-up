@@ -1677,6 +1677,15 @@ void App::runTour() {
     for (const int step : bassSteps) plan.hits.push_back({0, 12, step, hit(100, 5)});
     plan.splice.push_back({"bass", "reese bass f", ""});
     plan.splice.push_back({"drums", "liquid break 172", ""});
+    openSongsPanel();
+    songsPanel_->showWriting("a jazzy drum and bass track for the night bus home", ui.time - 7.0);
+    advance(30, idle);
+    shot("20b-song-starter-writing");
+    ui.pet = Pet::Cat;
+    advance(43, idle);
+    shot("20c-song-starter-writing-cat");
+    ui.pet = Pet::Boombox;
+    press(Button::B);
     startFromPlan(plan, "a jazzy drum and bass track for the night bus home");
     openSongsPanel();
     songsPanel_->showPlan(*this, plan, "a jazzy drum and bass track for the night bus home");
