@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstddef>
 #include <string>
+#include <vector>
 
 namespace siu {
 
@@ -19,6 +20,15 @@ bool httpAvailable();
 // aborts a running request.
 bool httpGet(const std::string& url, size_t maxBytes, std::string& body, std::string& error,
              const std::atomic<bool>& cancel);
+
+// One HTTPS POST of a body with the given header lines ("name: value").
+// Unlike httpGet, any status counts as an answer: it lands in `status` with
+// the body, so the caller can read the server's own error message. Returns
+// false only when no answer came, with the reason in `error`. Waits up to
+// `timeoutSeconds` for a server that thinks before it answers.
+bool httpPost(const std::string& url, const std::vector<std::string>& headers, const std::string& body, size_t maxBytes,
+              long timeoutSeconds, std::string& response, long& status, std::string& error,
+              const std::atomic<bool>& cancel);
 
 // Call once before the first request and once after the last, on the same thread.
 void httpGlobalInit();

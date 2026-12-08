@@ -85,15 +85,18 @@ void recoverTextFile(const std::string& path) {
     if (!fileExists(path) && fileExists(temporary)) std::rename(temporary.c_str(), path.c_str());
 }
 
-std::vector<std::string> listWavFiles(const std::string& directory) {
+std::vector<std::string> listWavFiles(const std::string& directory) { return listFiles(directory, ".wav"); }
+
+std::vector<std::string> listFiles(const std::string& directory, const std::string& extension) {
     std::vector<std::string> files;
+    const std::string wanted = lowered(extension);
     DIR* dir = opendir(directory.c_str());
     if (!dir) return files;
 
     while (const dirent* entry = readdir(dir)) {
         const std::string name = entry->d_name;
-        if (name.size() < 5 || name[0] == '.') continue;  // also skips macOS "._" files
-        if (lowered(name.substr(name.size() - 4)) != ".wav") continue;
+        if (name.size() <= wanted.size() || name[0] == '.') continue;  // also skips macOS "._" files
+        if (lowered(name.substr(name.size() - wanted.size())) != wanted) continue;
         std::string path = directory;
         if (path.back() != '/') path += '/';
         files.push_back(path + name);

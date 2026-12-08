@@ -2,6 +2,7 @@
 // audio engine, the file formats and the input handling. No test framework
 // needed: build the `siu-tests` target and run it, or use `ctest`.
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -21,13 +22,18 @@
 #include "core/drift.h"
 #include "core/engine.h"
 #include "core/files.h"
+#include "core/json.h"
+#include "core/keys.h"
 #include "core/kits.h"
 #include "core/library.h"
 #include "core/limiter.h"
 #include "core/log.h"
+#include "core/midi.h"
 #include "core/pretend_renderer.h"
 #include "core/project.h"
 #include "core/settings.h"
+#include "core/song_starter.h"
+#include "core/songs.h"
 #include "core/spsc_queue.h"
 #include "core/wav.h"
 
@@ -3147,6 +3153,289 @@ void testLog() {
     siu::logToFile("");  // back to stderr only for the tests that follow
 }
 
+// ---- Songs, MIDI and the song starter ------------------------------------------
+
+void testJson() {
+    siu::JsonValue value;
+    std::string error;
+    CHECK(siu::parseJson(R"( {"a": [1, 2.5, -3e2], "b": {"c": "x\"y\\né😀"}, "t": true, "n": null} )", value, &error));
+    CHECK(value.isObject());
+    CHECK_EQ(value["a"].size(), 3);
+    CHECK_EQ(value["a"][2].asInt(), -300);
+    CHECK(std::fabs(value["a"][1].asNumber() - 2.5) < 1e-9);
+    CHECK(value["b"]["c"].asString() == "x\"y\\n\xC3\xA9\xF0\x9F\x98\x80");
+    CHECK(value["t"].asBool());
+    CHECK(value["n"].isNull());
+    CHECK(value["missing"]["deeper"].isNull());
+    CHECK(value["a"][7].isNull());
+
+    CHECK(!siu::parseJson("{\"a\": 1,}", value, &error));
+    CHECK(!siu::parseJson("[1, 2", value, &error));
+    CHECK(!siu::parseJson("\"never ends", value, &error));
+    CHECK(!siu::parseJson("{} {}", value, &error));
+    std::string deep(200, '[');
+    CHECK(!siu::parseJson(deep, value, &error));
+
+    const std::string written = siu::jsonString("say \"hi\"\n\ttab \\ \x01");
+    CHECK(siu::parseJson(written, value, &error));
+    CHECK(value.asString() == "say \"hi\"\n\ttab \\ \x01");
+}
+
+void testKeys() {
+    siu::Keys keys;
+    CHECK(!keys.songStarter());
+    CHECK(!siu::parseKeys(keys, "claude-key sk-ant-123\n"));  // no header: not a keys file
+    CHECK(siu::parseKeys(keys,
+                         "switch-it-up keys 1\r\n# a comment\nclaude-key   sk-ant-123  \r\nunknown thing\n"
+                         "splice-token has spaces in it\n"));
+    CHECK(keys.claudeKey == "sk-ant-123");
+    CHECK(keys.claudeModel == "claude-opus-5-5");
+    CHECK(keys.spliceToken.empty());  // a value with spaces is a typo, not a token
+    CHECK(keys.songStarter());
+    CHECK(!keys.splice());
+    CHECK(siu::parseKeys(keys, "switch-it-up keys 1\nsplice-token abc\nclaude-model claude-sonnet-5-5\n"));
+    CHECK(keys.splice());
+    CHECK(keys.claudeModel == "claude-sonnet-5-5");
+}
+
+void testSongNames() {
+    CHECK(siu::tidySongName("  Late Night_Jazz!!  DnB ") == "late night jazz dnb");
+    CHECK(siu::tidySongName("../../etc/passwd") == "etc passwd");
+    CHECK(siu::tidySongName("???").empty());
+    CHECK(siu::tidySongName(std::string(80, 'a')).size() == static_cast<size_t>(siu::kMaxSongNameLength));
+    CHECK(siu::songPath("songs/", "My Song") == "songs/my song.txt");
+}
+
+void testSongRoundTrip() {
+    auto first = std::make_unique<Engine>();
+    siu::loadDemoProject(*first);
+    first->setTempo(172.0f);
+    renderFrames(*first, 16);
+    siu::PadSources sources{};
+    sources[0].kind = siu::PadSourceKind::Library;
+    sources[0].path = "sounds/kicks/808.wav";
+    sources[20].kind = siu::PadSourceKind::Kit;
+    sources[20].kit = 1;
+    sources[20].sound = 3;
+    siu::SongInfo info;
+    info.name = "Jazzy DnB";
+    info.prompt = "a jazzy\ndrum and bass track";
+    const std::string text = siu::serializeSong(*first, sources, info);
+    CHECK(text.rfind("switch-it-up project 1\nsong name jazzy dnb\nsong prompt a jazzy drum and bass track\n", 0) == 0);
+
+    // An older build reads a song as a project.
+    auto older = std::make_unique<Engine>();
+    CHECK(siu::parseProject(*older, text));
+    CHECK(std::fabs(older->tempo() - 172.0f) < 0.01f);
+
+    auto second = std::make_unique<Engine>();
+    siu::PadSources loaded{};
+    loaded[5].kind = siu::PadSourceKind::Card;  // must be reset by loading
+    siu::SongInfo loadedInfo;
+    CHECK(siu::parseSong(*second, text, loaded, loadedInfo));
+    CHECK(loadedInfo.name == "jazzy dnb");
+    CHECK(loadedInfo.prompt == "a jazzy drum and bass track");
+    CHECK(loaded == sources);
+    CHECK(std::fabs(second->tempo() - 172.0f) < 0.01f);
+    CHECK(second->step(0, 0, 0).on());
+
+    siu::PadSources none{};
+    CHECK(!siu::parseSong(*second, "not a song", none, loadedInfo));
+
+    const std::string dir = "test-songs-folder/";
+    siu::makeDirectories("test-songs-folder");
+    CHECK(siu::writeTextFile(siu::songPath(dir, "b song"), text));
+    CHECK(siu::writeTextFile(siu::songPath(dir, "a song"), text));
+    CHECK(siu::writeTextFile(dir + "Not Ours.txt", "x"));
+    const std::vector<std::string> songs = siu::listSongs(dir);
+    CHECK_EQ(songs.size(), 2);
+    CHECK(songs.size() == 2 && songs[0] == "a song" && songs[1] == "b song");
+    std::remove((dir + "a song.txt").c_str());
+    std::remove((dir + "b song.txt").c_str());
+    std::remove((dir + "Not Ours.txt").c_str());
+    std::remove("test-songs-folder");
+}
+
+// Reads a variable-length number of a MIDI file.
+uint32_t midiVariable(const std::string& data, size_t& pos) {
+    uint32_t value = 0;
+    while (pos < data.size()) {
+        const uint8_t byte = static_cast<uint8_t>(data[pos++]);
+        value = (value << 7) | (byte & 0x7F);
+        if (!(byte & 0x80)) break;
+    }
+    return value;
+}
+
+void testMidiExport() {
+    auto engine = std::make_unique<Engine>();
+    engine->setTempo(120.0f);
+    engine->setSwing(0.5f);
+    engine->setStep(0, 0, 0, hit(100));     // kick on the one
+    engine->setStep(2, 0, 4, hit(90));      // pattern 3: the second bar, pattern 2 is empty
+    engine->setStep(0, 12, 2, hit(80, 7));  // bass, a fifth up
+    siu::MidiPads pads;
+    for (int pad = 0; pad < siu::kNumPads; ++pad)
+        pads[static_cast<size_t>(pad)] = siu::midiPadFor("", siu::SoundTag::User);
+    pads[0] = siu::midiPadFor("kick", siu::SoundTag::Kick);
+    pads[12] = siu::midiPadFor("bass", siu::SoundTag::Tone);
+    CHECK_EQ(pads[0].channel, 9);
+    CHECK_EQ(pads[0].note, 36);
+    CHECK_EQ(pads[12].note, 36);
+    CHECK_EQ(siu::midiPadFor("my snare", siu::SoundTag::Snare).note, 38);
+
+    const std::string file = siu::buildMidi(*engine, pads, "test");
+    CHECK(file.compare(0, 4, "MThd") == 0);
+    CHECK_EQ(static_cast<uint8_t>(file[9]), 1);    // type 1
+    CHECK_EQ(static_cast<uint8_t>(file[11]), 3);   // conductor, kick, bass
+    CHECK_EQ(static_cast<uint8_t>(file[13]), 96);  // ticks per quarter
+
+    // Walk the tracks and collect the note ons: tick, channel, note.
+    std::vector<std::array<int, 3>> ons;
+    bool tempoFound = false;
+    size_t pos = 14;
+    int tracks = 0;
+    while (pos + 8 <= file.size() && file.compare(pos, 4, "MTrk") == 0) {
+        ++tracks;
+        const size_t length = (static_cast<uint8_t>(file[pos + 4]) << 24) |
+                              (static_cast<uint8_t>(file[pos + 5]) << 16) | (static_cast<uint8_t>(file[pos + 6]) << 8) |
+                              static_cast<uint8_t>(file[pos + 7]);
+        size_t at = pos + 8;
+        const size_t end = at + length;
+        uint32_t tick = 0;
+        while (at < end) {
+            tick += midiVariable(file, at);
+            const uint8_t status = static_cast<uint8_t>(file[at++]);
+            if (status == 0xFF) {
+                const uint8_t type = static_cast<uint8_t>(file[at++]);
+                const uint32_t size = midiVariable(file, at);
+                if (type == 0x51) {
+                    const uint32_t micros = (static_cast<uint8_t>(file[at]) << 16) |
+                                            (static_cast<uint8_t>(file[at + 1]) << 8) |
+                                            static_cast<uint8_t>(file[at + 2]);
+                    tempoFound = micros == 500000;
+                }
+                at += size;
+            } else {
+                const int note = static_cast<uint8_t>(file[at++]);
+                ++at;  // velocity
+                if ((status & 0xF0) == 0x90) ons.push_back({static_cast<int>(tick), status & 0x0F, note});
+            }
+        }
+        CHECK_EQ(at, end);
+        pos = end;
+    }
+    CHECK_EQ(pos, file.size());
+    CHECK_EQ(tracks, 3);
+    CHECK(tempoFound);
+    CHECK_EQ(ons.size(), 3);
+    if (ons.size() == 3) {
+        CHECK(ons[0] == (std::array<int, 3>{0, 9, 36}));
+        CHECK(ons[1] == (std::array<int, 3>{384 + 96, 9, 36}));  // second bar, beat 2
+        CHECK(ons[2] == (std::array<int, 3>{48, 0, 43}));        // bass track: g, on step 3
+    }
+}
+
+std::string starterAnswer(const std::string& plan, const char* stop = "end_turn") {
+    return std::string(R"({"id":"msg_1","type":"message","role":"assistant","content":[)") +
+           R"({"type":"mcp_tool_use","id":"x","name":"search","server_name":"splice","input":{}},)" +
+           R"({"type":"text","text":)" + siu::jsonString(plan) + R"(}],"stop_reason":")" + stop + R"("})";
+}
+
+void testSongStarterRequest() {
+    siu::StarterRequest request;
+    request.prompt = "a \"jazzy\" drum and bass track";
+    request.model = "claude-opus-5-5";
+    siu::LibrarySound kick;
+    kick.path = "sounds/kicks/808.wav";
+    kick.category = "kicks";
+    siu::LibrarySound loop;
+    loop.path = "sounds/loops/amen.wav";
+    loop.category = "loops";
+    request.library = {kick, loop};
+
+    siu::JsonValue body;
+    std::string error;
+    CHECK(siu::parseJson(siu::starterRequestBody(request), body, &error));
+    CHECK(body["model"].asString() == "claude-opus-5-5");
+    CHECK(body["fallbacks"].asString() == "default");
+    CHECK(body["output_config"]["format"]["type"].asString() == "json_schema");
+    CHECK(body["output_config"]["format"]["schema"]["properties"]["parts"].isObject());
+    const std::string& user = body["messages"][0]["content"].asString();
+    CHECK(user.find("a \"jazzy\" drum and bass track") != std::string::npos);
+    CHECK(user.find("sounds/kicks/808.wav") != std::string::npos);
+    CHECK(user.find("amen") == std::string::npos);  // only drum sounds are offered
+    CHECK(!body.has("mcp_servers"));
+    CHECK(!body.has("tools"));
+
+    request.spliceToken = "token";
+    request.model = "claude-haiku-5-5";
+    CHECK(siu::parseJson(siu::starterRequestBody(request), body, &error));
+    CHECK(body["mcp_servers"][0]["url"].asString() == siu::kSpliceMcpUrl);
+    CHECK(body["mcp_servers"][0]["authorization_token"].asString() == "token");
+    CHECK(body["tools"][0]["mcp_server_name"].asString() == "splice");
+    CHECK(!body.has("fallbacks"));  // only for models that take it
+
+    const std::vector<std::string> headers = siu::starterHeaders("sk-ant-1", true);
+    CHECK(std::find(headers.begin(), headers.end(), "x-api-key: sk-ant-1") != headers.end());
+    CHECK(std::find(headers.begin(), headers.end(),
+                    "anthropic-beta: server-side-fallback-2026-07-01,mcp-client-2025-11-20") != headers.end());
+}
+
+void testSongStarterAnswer() {
+    const std::string plan = R"({"name":"night bus","summary":"a rolling beat.","tempo":172,"swing":54,"key":"f",
+        "scale":"dorian","drone":true,
+        "parts":[{"part":"kick","pattern":1,"hits":[{"step":1,"velocity":120,"note":0},{"step":11,"velocity":110,"note":0}]},
+                 {"part":"bass","pattern":1,"hits":[{"step":1,"velocity":100,"note":29},{"step":99,"velocity":100,"note":29}]},
+                 {"part":"chord high","pattern":2,"hits":[{"step":5,"velocity":300,"note":91}]},
+                 {"part":"cowbell","pattern":1,"hits":[{"step":2,"velocity":100,"note":0}]}],
+        "sounds":[{"part":"kick","library_path":"sounds/kicks/808.wav"},{"part":"snare","library_path":"../evil.wav"},
+                  {"part":"bass","library_path":"sounds/bass/x.wav"}],
+        "splice":[{"part":"bass","name":"reese bass","url":"https://splice.com/x"}]})";
+    siu::StarterPlan result;
+    std::string error;
+    CHECK(siu::parseStarterResponse(starterAnswer(plan), 200, result, error));
+    CHECK(result.name == "night bus");
+    CHECK(std::fabs(result.tempo - 172.0f) < 0.01f);
+    CHECK(std::fabs(result.swing - 0.54f) < 0.001f);
+    CHECK_EQ(result.key, 5);
+    CHECK_EQ(result.scale, 2);
+    CHECK(result.drone);
+    CHECK_EQ(result.hits.size(), 4);  // the step out of range and the unknown part are left out
+    if (result.hits.size() == 4) {
+        CHECK_EQ(result.hits[2].pad, 12);
+        CHECK_EQ(result.hits[2].value.pitch, -7);  // f1 on a bass tuned to c2
+        CHECK_EQ(result.hits[3].pad, 30);
+        CHECK_EQ(result.hits[3].pattern, 1);
+        CHECK_EQ(result.hits[3].value.velocity, 127);
+        CHECK_EQ(result.hits[3].value.pitch, 24);  // g6 brought down an octave to fit
+    }
+    CHECK_EQ(result.sounds.size(), 1);  // unsafe paths and tonal parts are left out
+    CHECK_EQ(result.splice.size(), 1);
+
+    auto engine = std::make_unique<Engine>();
+    engine->setStep(5, 3, 3, hit());
+    siu::applyStarterPlan(*engine, result);
+    renderFrames(*engine, 16);
+    CHECK(!engine->step(5, 3, 3).on());
+    CHECK(engine->step(0, 0, 10).on());
+    CHECK(engine->step(1, 30, 4).on());
+    CHECK(std::fabs(engine->tempo() - 172.0f) < 0.01f);
+    CHECK_EQ(engine->drift().key(), 5);
+    CHECK(engine->drift().on());
+
+    CHECK(!siu::parseStarterResponse(starterAnswer(plan, "refusal"), 200, result, error));
+    CHECK(error.find("would not") != std::string::npos);
+    CHECK(!siu::parseStarterResponse(starterAnswer(plan, "max_tokens"), 200, result, error));
+    CHECK(!siu::parseStarterResponse(R"({"type":"error","error":{"type":"x","message":"model not found"}})", 404,
+                                     result, error));
+    CHECK(error == "claude: model not found");
+    CHECK(!siu::parseStarterResponse("{}", 401, result, error));
+    CHECK(error.find("key") != std::string::npos);
+    CHECK(!siu::parseStarterResponse(starterAnswer("not json"), 200, result, error));
+    CHECK(!siu::parseStarterResponse(starterAnswer(R"({"parts":[]})"), 200, result, error));
+}
+
 struct TestCase {
     const char* name;
     void (*run)();
@@ -3207,6 +3496,13 @@ const TestCase kTests[] = {
     {"log", testLog},
     {"input buttons and sticks", testInputButtons},
     {"input touches", testInputTouches},
+    {"json", testJson},
+    {"keys file", testKeys},
+    {"song names", testSongNames},
+    {"song round trip", testSongRoundTrip},
+    {"midi export", testMidiExport},
+    {"song starter request", testSongStarterRequest},
+    {"song starter answer", testSongStarterAnswer},
 };
 
 }  // namespace

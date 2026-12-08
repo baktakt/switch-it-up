@@ -9,7 +9,7 @@ On the console, touch `?` in the top bar to see this list in the app.
 
 | Input | Action | With ZL held |
 | --- | --- | --- |
-| + | Play / stop | Save the project |
+| + | Play / stop | Open the [songs panel](SONGS.md): save, open, export MIDI, song starter |
 | - | Next screen: pads, sequencer, drift, mixer | Undo |
 | L / R | Previous / next bank (a to d) | Previous / next pattern (1 to 8) |
 | ZR | Hold to record your hits while the beat plays | Hold and hit a pad to erase that pad from the pattern |
@@ -25,7 +25,7 @@ Good to know:
 - Undo takes back the last recording take or the last clear. A second undo
   brings the change back.
 - The project saves itself a few seconds after you stop changing it and when
-  you leave the app. ZL and + saves right away.
+  you leave the app. ZL and + saves right away and opens the songs panel.
 
 ## Top bar (touch)
 
@@ -35,7 +35,7 @@ Good to know:
 | Triangle or square | Play / stop |
 | Dot | Arm recording. Stays armed until you touch it again, so both hands are free |
 | Arrows next to bpm, swing, pattern, bank | One step down or up. Hold the bpm or swing arrows to keep counting |
-| `?` | Help, and the way out of the app |
+| `?` | Help, the songs panel, and the way out of the app |
 | The mascot | Poke it. Keep your finger on it to pick another one |
 
 ## The mascot

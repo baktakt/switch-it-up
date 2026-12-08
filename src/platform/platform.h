@@ -77,6 +77,11 @@ int16_t* directAudioPiece();
 // Queues the piece that was just filled in. The next update hands it over.
 bool directAudioQueue();
 
+// Asks the player for one line of text: the system keyboard on the Switch.
+// Blocks until they are done. False when they cancelled, or where there is no
+// keyboard to ask with. `maxLength` counts characters.
+bool textInput(const char* guide, const std::string& initial, int maxLength, std::string& out);
+
 const char* name();
 
 }  // namespace platform

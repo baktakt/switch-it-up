@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include <switch.h>
 
@@ -254,6 +255,22 @@ bool directAudioQueue() {
     armDCacheFlush(pieceMemory(direct.next), kPieceBytes);
     if (!audrvVoiceAddWaveBuf(&direct.driver, 0, &direct.pieces[direct.next])) return false;
     direct.next = (direct.next + 1) % kPieces;
+    return true;
+}
+
+bool textInput(const char* guide, const std::string& initial, int maxLength, std::string& out) {
+    SwkbdConfig keyboard;
+    if (R_FAILED(swkbdCreate(&keyboard, 0))) return false;
+    swkbdConfigMakePresetDefault(&keyboard);
+    swkbdConfigSetGuideText(&keyboard, guide);
+    swkbdConfigSetInitialText(&keyboard, initial.c_str());
+    swkbdConfigSetStringLenMax(&keyboard, static_cast<u32>(maxLength));
+    // UTF-8 takes up to four bytes a character.
+    std::string text(static_cast<size_t>(maxLength) * 4 + 1, '\0');
+    const Result result = swkbdShow(&keyboard, &text[0], text.size());
+    swkbdClose(&keyboard);
+    if (R_FAILED(result)) return false;  // also when the player backed out
+    out = text.c_str();
     return true;
 }
 

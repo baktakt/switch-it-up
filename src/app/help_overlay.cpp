@@ -10,6 +10,7 @@ using namespace theme;
 constexpr Rect kPanel = {120.0f, 44.0f, 1040.0f, 632.0f};
 constexpr Rect kExit = {160.0f, 598.0f, 200.0f, 60.0f};
 constexpr Rect kClose = {920.0f, 598.0f, 200.0f, 60.0f};
+constexpr Rect kSongs = {700.0f, 598.0f, 200.0f, 60.0f};
 constexpr float kLinePitch = 34.0f;
 
 struct Line {
@@ -27,7 +28,7 @@ const Line kEverywhere[] = {
     {"left stick click", "tap the tempo"},
     {"zl + left stick click", "metronome"},
     {"zl + right stick click", "more swing"},
-    {"zl + plus", "save"},
+    {"zl + plus", "songs: save, open, midi"},
     {"zl + minus", "undo"},
     {"zr + right stick click", "pick your mascot"},
 };
@@ -82,6 +83,8 @@ float drawLines(Canvas& canvas, const Line (&lines)[Count], float x, float y, fl
 bool HelpOverlay::claim(App& app, Touch& touch) {
     if (kExit.contains(touch.x, touch.y)) {
         touch.zone = Zone::HelpExit;
+    } else if (kSongs.contains(touch.x, touch.y)) {
+        touch.zone = Zone::HelpSongs;
     } else if (kClose.contains(touch.x, touch.y) || !kPanel.contains(touch.x, touch.y)) {
         touch.zone = Zone::HelpClose;  // the close button, or anywhere beside the panel
     } else {
@@ -97,6 +100,7 @@ void HelpOverlay::update(App& app, double) {
         if (!touch.ended) continue;
         if (touch.zone == Zone::HelpExit) app.quit();
         if (touch.zone == Zone::HelpClose) app.ui.helpOpen = false;
+        if (touch.zone == Zone::HelpSongs && kSongs.contains(touch.x, touch.y)) app.openSongsPanel();
     }
 }
 
@@ -144,6 +148,8 @@ void HelpOverlay::draw(App& app) {
     drawChip(canvas, kExit, kPaper);
     canvas.text(Font::Label, kTextBody, "exit app", kExit.centerX(), kExit.centerY(), kInk, AlignX::Center);
     canvas.text(Font::Label, kTextSmall, "or hold + and - together", kExit.right() + 18.0f, kExit.centerY(), kInkSoft);
+    drawChip(canvas, kSongs, kPaper);
+    canvas.text(Font::Label, kTextBody, "songs", kSongs.centerX(), kSongs.centerY(), kInk, AlignX::Center);
     drawChip(canvas, kClose, app.accent());
     canvas.text(Font::Label, kTextBody, "got it", kClose.centerX(), kClose.centerY(), kInk, AlignX::Center);
 }

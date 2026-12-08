@@ -23,6 +23,9 @@ void recoverTextFile(const std::string& path);
 // Full paths of the .wav files in a directory, sorted by name without regard to case.
 std::vector<std::string> listWavFiles(const std::string& directory);
 
+// Full paths of the files in a directory whose names end in `extension` (".txt"), sorted the same way.
+std::vector<std::string> listFiles(const std::string& directory, const std::string& extension);
+
 // "some/dir/Fat Kick.WAV" becomes "Fat Kick".
 std::string fileStem(const std::string& path);
 

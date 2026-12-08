@@ -32,6 +32,7 @@ ends.
 | UI (main) | Input, update, draw, 60 times a second | Engine commands and atomics |
 | Audio (started by SDL) | `AudioOutput::callback`, or `AudioOutput::feedLoop` when sound is fed to the Switch directly. Both call `Engine::render`, and only one of them exists at a time | Atomics it publishes |
 | Loader (short-lived) | Reads your WAV files when the app starts | A locked list the UI thread empties in `SoundBank::poll` |
+| Song starter (short-lived) | Sends one request to the Claude API and reads the answer | A locked result the songs panel takes in `SongsPanel::update` |
 | Library worker | Downloads the list of the sound library and single sounds, and reads sounds from the card | A locked queue of jobs and a locked list of results the UI thread empties in `SoundLibrary::poll` |
 
 ## The rules of the audio thread
@@ -402,6 +403,20 @@ drift setting and one per mixer fader (pads only when they are not at 8), so the
 and replaces the old file only when the new one is complete, so a full card
 never leaves half a project behind. If the app is cut off between those two
 steps, the next start finishes the job.
+
+**Songs** (`core/songs.h`) are project files with a name, a prompt and the
+pad sounds added, in `songs/`. The autosaved project is written the same
+way without the pad sounds, so the app remembers which song is open. MIDI
+export (`core/midi.h`) writes a Standard MIDI File, type 1, from the
+patterns that have notes.
+
+**Keys** (`core/keys.h`) live in `keys.txt`, written by hand on a computer.
+Without a Claude key the song starter is not shown at all. The song starter
+(`core/song_starter.h`) builds the Messages API request and reads the answer,
+which a JSON schema keeps to a fixed shape; `core/json.h` is the small JSON
+reader for it. The request itself runs on a thread of its own in
+`app/songs_panel.cpp`, through `httpPost` in `app/http.cpp`, so the beat keeps
+playing while Claude writes.
 
 **Settings** (`core/settings.h`) hold what belongs to the player and the
 device and not to a beat: the mascot they picked and, if the app had to

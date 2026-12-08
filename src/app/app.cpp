@@ -6,9 +6,11 @@
 #include <cstring>
 
 #include "app/mascot.h"
+#include "app/songs_panel.h"
 #include "app/widgets.h"
 #include "core/files.h"
 #include "core/log.h"
+#include "core/midi.h"
 #include "core/project.h"
 #include "core/wav.h"
 #include "platform/platform.h"
@@ -114,6 +116,7 @@ bool App::init(const AppOptions& options) {
     if (!dataDir_.empty() && dataDir_.back() != '/') dataDir_ += '/';
     projectPath_ = dataDir_ + "project.siu";
     settingsPath_ = dataDir_ + "settings.txt";
+    songsDir_ = dataDir_ + "songs/";
     const std::string samplesDir = dataDir_ + "samples";
     const bool haveFolders = makeDirectories(samplesDir);
 
@@ -188,8 +191,19 @@ bool App::init(const AppOptions& options) {
     logLine("kits built in %.0f ms", static_cast<double>(SDL_GetPerformanceCounter() - beforeKits) * 1000.0 /
                                          static_cast<double>(SDL_GetPerformanceFrequency()));
 
+    // The beat from last time. It is written like a song, so it remembers which song it was.
     std::string projectError;
-    if (loadProject(engine_, projectPath_, &projectError)) {
+    const auto loadLastBeat = [this, &projectError]() {
+        std::string text;
+        recoverTextFile(projectPath_);
+        if (!readTextFile(projectPath_, text)) {
+            projectError = "cannot read project file";
+            return false;
+        }
+        PadSources ignored;  // pad sounds have a file of their own
+        return parseSong(engine_, text, ignored, currentSong_, &projectError);
+    };
+    if (loadLastBeat()) {
         logLine("project loaded from %s", projectPath_.c_str());
     } else if (fileExists(projectPath_)) {
         // Move the file aside, so the autosave does not write over something that could be repaired.
@@ -234,6 +248,13 @@ bool App::init(const AppOptions& options) {
     library_.start(dataDir_, !options_.headless);
     restorePadSounds();
 
+    // Songs, and the keys that turn on the song starter. The tour never reads keys.txt.
+    songsPanel_.reset(new SongsPanel);
+    if (!options_.headless && loadKeys(keys_, dataDir_ + "keys.txt")) {
+        logLine("keys.txt: song starter %s (%s), splice %s", keys_.songStarter() ? "on" : "off",
+                keys_.claudeModel.c_str(), keys_.splice() ? "on" : "off");
+    }
+
     sounds_.loadUserSamples(samplesDir, platform::limitedMemory() ? kSampleMemoryLimited : kSampleMemoryFull);
 
     if (platform::limitedMemory() && ui.toastTime <= 0.0f) {
@@ -246,6 +267,7 @@ bool App::init(const AppOptions& options) {
 }
 
 void App::shutdown() {
+    songsPanel_.reset();  // stops a song starter request that is still on its way
     // Keep the beat: write anything that changed since the last save.
     if (ready_ && !options_.headless && projectFingerprint() != savedFingerprint_) saveProject(false);
     if (frames_ > 0) {
@@ -545,7 +567,7 @@ void App::handleButtons(double dt) {
         if (input_.pressed(Button::A | Button::B | Button::Plus | Button::Minus)) ui.helpOpen = false;
         return;
     }
-    if (soundBrowserOpen()) {
+    if (soundBrowserOpen() || songsPanelOpen()) {
         // The beat may start and stop under the panel, to hear a sound in it. The other buttons are the panel's.
         if (input_.pressed(Button::Plus) && !ui.shift) togglePlay();
         return;
@@ -553,7 +575,8 @@ void App::handleButtons(double dt) {
 
     if (input_.pressed(Button::Plus)) {
         if (ui.shift) {
-            saveProject(true);
+            saveProject(false);
+            openSongsPanel();
         } else {
             togglePlay();
         }
@@ -620,6 +643,8 @@ void App::handleTouches(double dt) {
             helpOverlay_->claim(*this, touch);
         } else if (soundBrowserOpen()) {
             soundBrowser_->claim(*this, touch);
+        } else if (songsPanelOpen()) {
+            songsPanel_->claim(*this, touch);
         } else if (!topBar_->claim(*this, touch)) {
             if (ui.module == Module::Pads) {
                 padsScreen_->claim(*this, touch);
@@ -640,6 +665,8 @@ void App::handleTouches(double dt) {
         helpOverlay_->update(*this, dt);
     } else if (soundBrowserOpen()) {
         soundBrowser_->update(*this, dt);
+    } else if (songsPanelOpen()) {
+        songsPanel_->update(*this, dt);
     } else if (ui.module == Module::Pads) {
         padsScreen_->update(*this, dt);
     } else if (ui.module == Module::Sequencer) {
@@ -857,7 +884,9 @@ void App::tapTempo() {
 }
 
 void App::saveProject(bool announce) {
-    const bool ok = makeDirectories(dataDir_.substr(0, dataDir_.size() - 1)) && siu::saveProject(engine_, projectPath_);
+    // Written like a song without pad sounds (those are in pad-sounds.txt), so the name of the song is kept.
+    const bool ok = makeDirectories(dataDir_.substr(0, dataDir_.size() - 1)) &&
+                    writeTextFile(projectPath_, serializeSong(engine_, PadSources{}, currentSong_));
     if (ok) savedFingerprint_ = lastFingerprint_ = projectFingerprint();
     if (!ok) logLine("could not save %s", projectPath_.c_str());
     if (announce) toast(ok ? "saved" : "could not save to the sd card", ok ? 1.4f : 3.5f);
@@ -931,10 +960,150 @@ void App::toast(const std::string& message, float seconds) {
 // Sounds chosen in the browser
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Songs
+// ---------------------------------------------------------------------------
+
+void App::openSongsPanel() {
+    if (!songsPanel_ || songsPanelOpen() || soundBrowserOpen() || ui.petPickerOpen) return;
+    ui.helpOpen = false;
+    songsPanel_->open(*this);
+}
+
+bool App::songsPanelOpen() const { return songsPanel_ && songsPanel_->isOpen(); }
+
+std::vector<std::string> App::songNames() const { return listSongs(songsDir_); }
+
+bool App::saveSong(const std::string& rawName) {
+    const std::string name = tidySongName(rawName);
+    if (name.empty()) {
+        toast("a song needs a name with letters or numbers");
+        return false;
+    }
+    SongInfo info = currentSong_;
+    info.name = name;
+    const bool ok = makeDirectories(songsDir_.substr(0, songsDir_.size() - 1)) &&
+                    writeTextFile(songPath(songsDir_, name), serializeSong(engine_, sounds_.sources(), info));
+    if (!ok) {
+        logLine("could not save %s", songPath(songsDir_, name).c_str());
+        toast("could not save to the sd card", 3.5f);
+        return false;
+    }
+    currentSong_ = info;
+    saveProject(false);
+    toast("saved as " + name);
+    return true;
+}
+
+bool App::loadSong(const std::string& name) {
+    std::string text;
+    const std::string path = songPath(songsDir_, name);
+    recoverTextFile(path);
+    if (!readTextFile(path, text) || text.rfind("switch-it-up project", 0) != 0) {
+        toast("could not read that song", 3.5f);
+        return false;
+    }
+    rememberForPutBack();
+    PadSources sources;
+    SongInfo info;
+    std::string error;
+    if (!parseSong(engine_, text, sources, info, &error)) {
+        logLine("could not read %s: %s", path.c_str(), error.c_str());
+        toast("could not read that song", 3.5f);
+        return false;
+    }
+    if (info.name.empty()) info.name = name;
+    currentSong_ = info;
+    applyPadSources(sources);
+    undo_.valid = false;  // undo belongs to the beat that was open before
+    saveProject(false);
+    toast("opened " + name);
+    return true;
+}
+
+bool App::exportMidi() {
+    MidiPads pads;
+    for (int pad = 0; pad < kNumPads; ++pad) {
+        const PadInfo& info = sounds_.pad(pad);
+        pads[static_cast<size_t>(pad)] = midiPadFor(info.name, info.tag);
+    }
+    const std::string name = currentSong_.name.empty() ? std::string("beat") : currentSong_.name;
+    const std::string path = songsDir_ + name + ".mid";
+    const bool ok =
+        makeDirectories(songsDir_.substr(0, songsDir_.size() - 1)) && siu::exportMidi(engine_, pads, name, path);
+    if (!ok) logLine("could not write %s", path.c_str());
+    toast(ok ? "midi saved as songs/" + name + ".mid" : "could not save to the sd card", ok ? 3.0f : 3.5f);
+    return ok;
+}
+
+void App::startFromPlan(const StarterPlan& plan, const std::string& prompt) {
+    rememberForPutBack();
+    engine_.resetMix();  // a pad pulled down in the mixer would hide a part
+    applyStarterPlan(engine_, plan);
+
+    // The starter's pads play their built-in sound, or the library sound the plan chose.
+    PadSources sources = sounds_.sources();
+    for (const int pad : starterPads()) sources[static_cast<size_t>(pad)] = PadSource{};
+    for (const StarterSound& sound : plan.sounds) {
+        const bool known = std::any_of(library_.sounds().begin(), library_.sounds().end(),
+                                       [&sound](const LibrarySound& entry) { return entry.path == sound.path; });
+        if (!known) continue;  // only sounds the library really has
+        PadSource& source = sources[static_cast<size_t>(sound.pad)];
+        source.kind = PadSourceKind::Library;
+        source.path = sound.path;
+    }
+    applyPadSources(sources);
+
+    currentSong_ = SongInfo{};
+    currentSong_.name = tidySongName(plan.name);
+    currentSong_.prompt = prompt;
+    undo_.valid = false;
+    saveProject(false);
+    logLine("song starter: %s, %d hits, %d library sounds, %d splice ideas", currentSong_.name.c_str(),
+            static_cast<int>(plan.hits.size()), static_cast<int>(plan.sounds.size()),
+            static_cast<int>(plan.splice.size()));
+}
+
+void App::rememberForPutBack() { putBack_ = serializeSong(engine_, sounds_.sources(), currentSong_); }
+
+void App::putBack() {
+    if (putBack_.empty()) return;
+    PadSources sources;
+    SongInfo info;
+    if (parseSong(engine_, putBack_, sources, info)) {
+        currentSong_ = info;
+        applyPadSources(sources);
+        undo_.valid = false;
+        saveProject(false);
+        toast("put back the beat from before");
+    }
+    putBack_.clear();
+}
+
+// Puts the sounds of a song on the pads. Pads without a choice get their
+// built-in kit sound back; on banks c and d they keep what they play.
+void App::applyPadSources(const PadSources& wanted) {
+    sounds_.sources() = wanted;
+    for (int pad = 0; pad < kNumPads; ++pad) {
+        PadSource source = wanted[static_cast<size_t>(pad)];
+        if (source.kind == PadSourceKind::Default) {
+            if (pad / kPadsPerBank >= SoundBank::kFirstUserBank) continue;
+            source.kind = PadSourceKind::Kit;
+            source.kit = pad / kPadsPerBank;
+            source.sound = pad % kPadsPerBank;
+        }
+        if (!sounds_.applySource(engine_, pad, source)) {
+            restoreTickets_.push_back(library_.request(pad, source, false));  // arrives in pollLibrary()
+        }
+    }
+    savePadSounds();
+}
+
 bool App::soundBrowserOpen() const { return soundBrowser_ && soundBrowser_->isOpen(); }
 
 void App::openSoundBrowser(int pad) {
-    if (!soundBrowser_ || soundBrowser_->isOpen() || ui.helpOpen || ui.petPickerOpen || ui.erasing) return;
+    if (!soundBrowser_ || soundBrowser_->isOpen() || songsPanelOpen() || ui.helpOpen || ui.petPickerOpen || ui.erasing)
+        return;
     if (pad < 0 || pad >= kNumPads) return;
     selectPad(pad);
     soundBrowser_->open(*this, pad);
@@ -1054,8 +1223,12 @@ void App::draw() {
     } else {
         mixerScreen_->draw(*this);
     }
-    drawToast();
+    if (!songsPanelOpen()) drawToast();
     if (soundBrowserOpen()) soundBrowser_->draw(*this);
+    if (songsPanelOpen()) {
+        songsPanel_->draw(*this);
+        drawToast();  // the panel says what it did in a toast
+    }
     if (ui.helpOpen) helpOverlay_->draw(*this);
     if (ui.petPickerOpen) petPicker_->draw(*this);
 }
@@ -1274,6 +1447,42 @@ void App::runTour() {
     shot("19-mascot-boombox-recording");
     press(Button::Plus);
     ui.recordLatch = false;
+
+    // Songs: the panel as everyone sees it, then with a Claude key and an answer of the song starter.
+    saveSong("sunday loop");
+    saveSong("boombox demo");
+    press(Button::Plus, Button::ZL);
+    press(Button::X);  // export midi
+    advance(20, idle);
+    shot("20-songs");
+    press(Button::B);
+    keys_.claudeKey = "tour";  // shows the song starter. The tour never sends anything
+    const auto hit = [](int velocity, int pitch = 0) {
+        Step step;
+        step.velocity = static_cast<uint8_t>(velocity);
+        step.pitch = static_cast<int8_t>(pitch);
+        return step;
+    };
+    StarterPlan plan;
+    plan.name = "night bus home";
+    plan.summary = "a rolling two-step beat with a warm reese bass and soft minor sevenths on top.";
+    plan.tempo = 172.0f;
+    plan.swing = 0.54f;
+    plan.key = 5;
+    plan.scale = 2;
+    const int kickSteps[] = {0, 10}, snareSteps[] = {4, 12}, bassSteps[] = {0, 3, 10, 14};
+    for (const int step : kickSteps) plan.hits.push_back({0, 0, step, hit(120)});
+    for (const int step : snareSteps) plan.hits.push_back({0, 4, step, hit(115)});
+    for (int step = 0; step < kNumSteps; step += 2) plan.hits.push_back({0, 1, step, hit(step % 4 ? 60 : 90)});
+    for (const int step : bassSteps) plan.hits.push_back({0, 12, step, hit(100, 5)});
+    plan.splice.push_back({"bass", "reese bass f", ""});
+    plan.splice.push_back({"drums", "liquid break 172", ""});
+    startFromPlan(plan, "a jazzy drum and bass track for the night bus home");
+    openSongsPanel();
+    songsPanel_->showPlan(*this, plan, "a jazzy drum and bass track for the night bus home");
+    advance(20, idle);
+    shot("21-song-starter");
+    press(Button::B);
     running_ = false;
 }
 
