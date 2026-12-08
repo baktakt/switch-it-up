@@ -105,9 +105,11 @@ int renderDrift(const std::string& path, int seconds, int droneSound, int bellSo
     siu::assignKit(engine, 1, bolt);
     siu::loadDemoProject(engine);
 
+    // C minor is the key of the demo beat, which plays along later on.
     siu::Drift& drift = engine.drift();
-    drift.setKey(9);    // a
+    drift.setKey(0);    // c
     drift.setScale(1);  // minor
+    drift.setOctave(1);
     drift.setFireflies(4);
     drift.setDroneSound(droneSound);
     drift.setBellSound(bellSound);
@@ -130,10 +132,12 @@ int renderDrift(const std::string& path, int seconds, int droneSound, int bellSo
 
     const int quarter = seconds * siu::kSampleRate / 4;
     renderFrames(quarter);
-    drift.setKey(5);  // f: the drone glides there
-    drift.setScale(3);
+    drift.setKey(8);  // a flat, g# in the app: the drone glides down there
+    drift.setOctave(0);
+    drift.setScale(3);  // lydian, which has the same seven notes there
     renderFrames(quarter);
-    drift.setKey(9);
+    drift.setKey(0);
+    drift.setOctave(1);
     drift.setScale(1);
     engine.play();  // drums on top
     renderFrames(quarter);
@@ -161,7 +165,8 @@ int renderSway(const std::string& path, int chordSound, int noteSound) {
     siu::assignKit(engine, 0, blob);
     siu::assignKit(engine, 1, bolt);
     siu::loadDemoProject(engine);
-    engine.drift().setKey(9);    // a
+    // C minor is the key of the demo beat, which comes in halfway. Sway takes its key from drift.
+    engine.drift().setKey(0);    // c
     engine.drift().setScale(1);  // minor
 
     siu::Sway& sway = engine.sway();
