@@ -99,15 +99,20 @@ struct PartSample {
 
 // The part a file in the samples folder is named after, or empty.
 std::string partForSampleFile(const std::string& fileName);
-// Which of these files go on which pads.
+// Which of these files go on which pads. A file may sit in a song's folder
+// ("night bus/kick.wav"). When two files name the same part, the first wins.
 std::vector<PartSample> matchPartSamples(const std::vector<std::string>& fileNames);
 
 // The parts the beat uses: the song starter's pads that have notes.
 std::vector<std::string> partsInUse(const Engine& engine);
 
-// A request to paste into Claude with the Splice connector on: what the song
-// is, which samples to look for, and the file names to save them as. Markdown.
-std::string sampleBrief(const Engine& engine, const std::string& songName, const std::string& prompt);
+// A request to paste into an AI assistant: what the song is, which samples to
+// look for on Splice, and the file names to save them as. Plain text.
+std::string samplePrompt(const Engine& engine, const std::string& songName, const std::string& prompt);
+// The same with a heading and how to use it, for songs/<name>.brief.md.
+// `folder` is where the samples go on the card, as the player sees it.
+std::string sampleBrief(const Engine& engine, const std::string& songName, const std::string& prompt,
+                        const std::string& folder);
 
 // Puts the plan into the engine: tempo, swing, the drone's key and scale and
 // patterns 1 and 2. Every other pattern is cleared. Sounds are up to the app.

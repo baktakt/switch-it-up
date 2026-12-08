@@ -92,7 +92,8 @@ using PadSources = std::array<PadSource, kNumPads>;
 std::string serializePadSources(const PadSources& sources);
 bool parsePadSources(const std::string& text, PadSources& out);
 
-// A file name in the samples folder: no folders, no tricks.
+// A file name in the samples folder: no tricks, and no folders except one
+// named like a song ("night bus/kick.wav"), where a song keeps its own samples.
 bool isSafeCardName(const std::string& name);
 
 }  // namespace siu

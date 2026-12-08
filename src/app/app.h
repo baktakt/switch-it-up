@@ -83,6 +83,8 @@ enum : int {
     SongsPutBack,
     SongsClose,
     SongsMySamples,
+    SongsSamplePrompt,
+    SongsPromptBack,
     HelpSongs,  // the songs button on the help panel
 };
 }  // namespace Zone
@@ -212,6 +214,11 @@ public:
     // Writes songs/<name>.brief.md: what to ask Claude with Splice for this song.
     bool writeSampleBrief();
     std::string sampleBriefPath() const;
+    // Where this song's own samples go: samples/<song name>/, or samples/beat/ before it has a name.
+    std::string songFolderName() const;
+    std::string songSamplesDir() const;
+    // The request for samples to paste into an AI assistant, as the panel shows it.
+    std::string samplePromptText() const;
     // Opening a song or starting one can be taken back once.
     bool canPutBack() const { return !putBack_.empty(); }
     void putBack();

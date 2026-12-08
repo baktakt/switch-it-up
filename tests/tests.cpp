@@ -4437,7 +4437,11 @@ void testLibraryIndex() {
     CHECK(siu::isSafeCardName("Fat Kick 01.wav"));
     CHECK(siu::isSafeCardName("snare.WAV"));
     CHECK(!siu::isSafeCardName("../project.siu"));
-    CHECK(!siu::isSafeCardName("folder/kick.wav"));
+    CHECK(siu::isSafeCardName("night bus/kick.wav"));  // a song's own folder
+    CHECK(!siu::isSafeCardName("Folder/kick.wav"));
+    CHECK(!siu::isSafeCardName("a/b/kick.wav"));
+    CHECK(!siu::isSafeCardName("../kick.wav"));
+    CHECK(!siu::isSafeCardName("/kick.wav"));
     CHECK(!siu::isSafeCardName("folder\\kick.wav"));
     CHECK(!siu::isSafeCardName("sdmc:kick.wav"));
     CHECK(!siu::isSafeCardName(".hidden.wav"));
@@ -5099,7 +5103,10 @@ void testPartSamples() {
     engine->setTempo(172.0f);
     engine->drift().setKey(5);
     engine->drift().setScale(2);
-    const std::string brief = siu::sampleBrief(*engine, "night bus", "a jazzy drum and bass track");
+    const std::string brief = siu::sampleBrief(*engine, "night bus", "a jazzy drum and bass track",
+                                               "/switch/switch-it-up/samples/night bus/");
+    CHECK(brief.find("/switch/switch-it-up/samples/night bus/") != std::string::npos);
+    CHECK(brief.find(siu::samplePrompt(*engine, "night bus", "a jazzy drum and bass track")) != std::string::npos);
     CHECK(brief.rfind("# Sample brief: night bus\n", 0) == 0);
     CHECK(brief.find("172 BPM in F dorian") != std::string::npos);
     CHECK(brief.find("a jazzy drum and bass track") != std::string::npos);

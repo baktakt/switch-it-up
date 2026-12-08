@@ -31,12 +31,13 @@ constexpr float kListLeftWithStarter = 636.0f;
 constexpr float kListRight = 1184.0f;
 constexpr float kListTop = 168.0f;
 constexpr float kRowHeight = 56.0f;
-constexpr int kVisibleRows = 7;
+constexpr int kVisibleRows = 6;
 
 constexpr Rect kMidi = {kLeft, 614.0f, 200.0f, 62.0f};
 constexpr Rect kPutBack = {316.0f, 614.0f, 180.0f, 62.0f};
 constexpr Rect kClose = {1004.0f, 614.0f, 180.0f, 62.0f};
-constexpr Rect kMySamples = {636.0f, 614.0f, 270.0f, 62.0f};
+constexpr Rect kSamplePrompt = {636.0f, 518.0f, 264.0f, 58.0f};
+constexpr Rect kMySamples = {920.0f, 518.0f, 264.0f, 58.0f};
 
 constexpr size_t kMaxAnswerBytes = 512 * 1024;
 constexpr long kTimeoutSeconds = 240;  // a search on Splice and a beat can take a while
@@ -141,6 +142,7 @@ Rect SongsPanel::midiRect() { return kMidi; }
 Rect SongsPanel::putBackRect() { return kPutBack; }
 Rect SongsPanel::closeRect() { return kClose; }
 Rect SongsPanel::mySamplesRect() { return kMySamples; }
+Rect SongsPanel::samplePromptRect() { return kSamplePrompt; }
 
 Rect SongsPanel::rowRect(int visibleRow, bool starter) {
     const float left = starter ? kListLeftWithStarter : kLeft;
@@ -160,6 +162,7 @@ void SongsPanel::open(App& app) {
 void SongsPanel::close() {
     open_ = false;
     pretendWriting_ = false;
+    promptOpen_ = false;
 }
 
 void SongsPanel::refresh(App& app) {
@@ -246,6 +249,10 @@ bool SongsPanel::claim(App& app, Touch& touch) {
         touch.zone = Zone::SongsPrompt;
     } else if (starter && kMake.contains(touch.x, touch.y)) {
         touch.zone = Zone::SongsMake;
+    } else if (promptOpen_) {
+        touch.zone = Zone::SongsPromptBack;  // the prompt view closes with a tap anywhere
+    } else if (kSamplePrompt.contains(touch.x, touch.y)) {
+        touch.zone = Zone::SongsSamplePrompt;
     } else if (kMySamples.contains(touch.x, touch.y)) {
         touch.zone = Zone::SongsMySamples;
     } else if (kMidi.contains(touch.x, touch.y)) {
@@ -279,10 +286,19 @@ void SongsPanel::update(App& app, double) {
     }
 
     Input& input = app.input();
+    if (promptOpen_) {
+        if (input.pressed(Button::B | Button::L | Button::A)) promptOpen_ = false;
+        for (const Touch& touch : input.touches()) {
+            if (touch.ended && touch.zone == Zone::SongsPromptBack) promptOpen_ = false;
+            if (touch.ended && touch.zone == Zone::SongsClose) close();
+        }
+        return;
+    }
     if (input.pressed(Button::B)) {
         close();
         return;
     }
+    if (input.pressed(Button::L)) promptOpen_ = true;
     if (input.pressed(Button::Y)) askForPrompt(app);
     if (input.pressed(Button::X)) app.exportMidi();
     if (input.pressed(Button::R)) app.usePartSamples(true);
@@ -305,6 +321,7 @@ void SongsPanel::update(App& app, double) {
             case Zone::SongsMake: makeSong(app); break;
             case Zone::SongsMidi: app.exportMidi(); break;
             case Zone::SongsMySamples: app.usePartSamples(true); break;
+            case Zone::SongsSamplePrompt: promptOpen_ = true; break;
             case Zone::SongsPutBack:
                 if (app.canPutBack()) {
                     app.putBack();
@@ -392,12 +409,50 @@ void SongsPanel::drawSongwriter(App& app, float cx, float cy) {
     }
 }
 
+// The request for samples, to type or paste into ChatGPT, Claude or another
+// assistant. It is on the card as songs/<name>.brief.md too, to copy from.
+void SongsPanel::drawSamplePrompt(App& app) {
+    Canvas& canvas = app.canvas();
+    canvas.outlineRoundRect(kPanel, 30.0f, 4.0f, kInk, kPaper);  // a page of its own over the panel
+    canvas.rect({kPanel.x + 4.0f, kDividerY, kPanel.w - 8.0f, 3.0f}, kPutty);
+    canvas.text(Font::Label, kTextTitle, "sample prompt for " + app.songFolderName(), kLeft, kTitleY, kInk);
+    canvas.text(Font::Label, kTextSmall, "l or b: back", kPanel.right() - 32.0f, kTitleY, kInkSoft, AlignX::Right);
+
+    // Text is kept in a 1024 pixel atlas, so a line must stay well under that.
+    const float width = 940.0f;
+    const float bottom = 596.0f;
+    float y = kDividerY + 34.0f;
+    const std::string text = app.samplePromptText();
+    size_t start = 0;
+    while (start < text.size() && y < bottom) {
+        size_t end = text.find('\n', start);
+        if (end == std::string::npos) end = text.size();
+        const std::string paragraph = text.substr(start, end - start);
+        start = end + 1;
+        if (paragraph.empty()) {
+            y += 10.0f;
+            continue;
+        }
+        for (const std::string& line : wrap(canvas, kTextSmall, paragraph, width, 6)) {
+            if (y >= bottom) break;
+            canvas.text(Font::Label, kTextSmall, line, kLeft, y, kInk);
+            y += 26.0f;
+        }
+    }
+    const std::string brief = app.sampleBriefPath();
+    const std::string where = "copy it from the card: " + brief.substr(brief.rfind("songs/")) +
+                              ". save the samples in samples/" + app.songFolderName() + "/ and press r";
+    for (const std::string& line : wrap(canvas, kTextSmall, where, width, 2)) {
+        canvas.text(Font::Label, kTextSmall, line, kLeft, y + 14.0f, app.accent());
+        y += 26.0f;
+    }
+}
+
 std::string SongsPanel::starterStatus(App& app) const {
     if (writing()) {
         const int seconds = static_cast<int>(app.ui.time - jobStarted_);
         const int dots = static_cast<int>(app.ui.time * 3.0) % 4;
-        return std::string(petCallName(app.ui.pet)) +
-               (app.keys().splice() ? " is digging in splice" : " is writing") +
+        return std::string(petCallName(app.ui.pet)) + (app.keys().splice() ? " is digging in splice" : " is writing") +
                std::string(static_cast<size_t>(dots), '.') + std::string(static_cast<size_t>(3 - dots), ' ') + "  " +
                std::to_string(seconds) + " s";
     }
@@ -518,10 +573,12 @@ void SongsPanel::draw(App& app) {
 
     // ---- Buttons ------------------------------------------------------------
     drawButton(canvas, kMidi, "export midi", "x", kPaper, true);
+    drawButton(canvas, kSamplePrompt, "sample prompt", "l", kPaper, true);
     drawButton(canvas, kMySamples, "use my samples", "r", kPaper, true);
     if (app.canPutBack()) drawButton(canvas, kPutBack, "put back", "-", kPaper, true);
     drawChip(canvas, kClose, accent);
     canvas.text(Font::Label, kTextBody, "close  b", kClose.centerX(), kClose.centerY(), kInk, AlignX::Center);
+    if (promptOpen_) drawSamplePrompt(app);
 }
 
 }  // namespace siu

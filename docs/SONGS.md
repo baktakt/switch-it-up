@@ -14,7 +14,8 @@ MIDI file and, if you add a Claude API key, starts a new song from a sentence.
 | A on `+ save` | Name the song with the system keyboard and save it. The same name saves over it |
 | A on a song | Open it |
 | X | Export the beat as a MIDI file |
-| R | Use my samples: put WAV files named after parts on their pads (see [Splice](#splice)) |
+| L | Show the sample prompt for this song (see [samples from Splice](#samples-from-splice)) |
+| R | Use my samples: put WAV files named after parts, from the song's folder, on their pads |
 | - | Put back the beat from before you opened a song or started one |
 | + | Play / stop |
 | B | Close |
@@ -123,30 +124,41 @@ HTTPS with the console's own certificate check, and never written to the log
 or shown on screen. Anyone who has your SD card can read it, so use a key you
 can revoke, and delete `keys.txt` to turn the starter off again.
 
-### Splice
+### Samples from Splice
 
-The easy way to use Splice is Claude on a computer, with the Splice connector
-turned on in Claude's settings. The app prepares the request for you:
+The app writes the request for samples for you, for each song. Take it to an
+AI assistant on your phone or computer:
 
-1. Every time you save a song, or the song starter makes one, the app writes
-   `songs/<name>.brief.md` next to it. It says what the song is (tempo, key,
-   scale, your idea), which parts the beat uses, and asks for one-shot
-   samples with the file name to save each one as: `kick.wav`, `snare.wav`,
-   `bass.wav`, `chord.wav` and so on.
-2. On a computer, paste the text between the lines into Claude. Claude
-   searches Splice and suggests two or three samples per part with links.
+1. Every time you save a song, or the song starter makes one, the app makes
+   a prompt for it. Press L in the songs panel (`sample prompt`) to read it.
+   It is also on the card as `songs/<name>.brief.md`, to copy and paste. It
+   says what the song is (tempo, key, scale, your idea), which parts the beat
+   uses, and asks for one-shot samples with the file name to save each one
+   as: `kick.wav`, `snare.wav`, `bass.wav`, `chord.wav` and so on.
+2. Paste it into ChatGPT, Claude or another assistant.
+   - **Claude** with the Splice connector turned on searches Splice itself
+     and gives you links.
+   - **ChatGPT** cannot search Splice: Splice's MCP server does not work with
+     it yet. The prompt asks for the search words and filters to type into
+     splice.com for each part instead.
+
    Download the ones you like (downloads use your Splice credits) and save
-   them under the names Claude gives.
-3. Copy them to `/switch/switch-it-up/samples/` on the SD card, start the
-   app, open songs and press R (`use my samples`).
+   them under the names the prompt gives.
+3. Copy them into the song's own folder on the SD card,
+   `/switch/switch-it-up/samples/<song name>/`. The app makes the folder when
+   it writes the prompt, so every song keeps its own samples and nothing is
+   overwritten. Start the app, open the song and press R (`use my samples`).
+
+![The sample prompt of a song](images/sample-prompt.png)
 
 Every file named after a part goes on that part's pad (the table above).
 Tonal samples should be one note rooted on C: the sequencer plays the bass
 line and the chords by pitching them. `chord.wav` goes on all three chord
-pads, and their notes are moved so the chords stay right. The song starter
-also uses these files on its own when it writes a new beat, so a set of
-favourite samples comes back in every song. The names are the same for every
-song, so swap the files when you move on to the next one.
+pads, and their notes are moved so the chords stay right.
+
+A file named after a part straight in `samples/`, outside any song's folder,
+is a favourite for every song: R and the song starter use it when the song's
+own folder has no file for that part.
 
 #### Splice inside the app
 

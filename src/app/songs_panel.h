@@ -65,6 +65,7 @@ public:
     static Rect putBackRect();
     static Rect closeRect();
     static Rect mySamplesRect();
+    static Rect samplePromptRect();
 
 private:
     void refresh(App& app);
@@ -75,6 +76,7 @@ private:
     std::string starterStatus(App& app) const;
     bool writing() const { return job_.running() || pretendWriting_; }
     void drawSongwriter(App& app, float cx, float cy);
+    void drawSamplePrompt(App& app);
 
     bool open_ = false;
     std::vector<std::string> songs_;
@@ -85,6 +87,7 @@ private:
     StarterJob job_;
     double jobStarted_ = 0.0;
     bool pretendWriting_ = false;
+    bool promptOpen_ = false;  // the sample prompt covers the panel
     std::string error_;
     bool havePlan_ = false;
     StarterPlan plan_;

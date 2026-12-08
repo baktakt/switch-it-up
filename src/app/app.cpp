@@ -1195,11 +1195,11 @@ void App::startFromPlan(const StarterPlan& plan, const std::string& prompt) {
         source.path = sound.path;
     }
     applyPadSources(sources);
-    usePartSamples(false);  // your own samples named after parts win over the library
 
     currentSong_ = SongInfo{};
     currentSong_.name = tidySongName(plan.name);
     currentSong_.prompt = prompt;
+    usePartSamples(false);  // your own samples named after parts win over the library
     undo_.valid = false;
     saveProject(false);
     writeSampleBrief();
@@ -1209,7 +1209,14 @@ void App::startFromPlan(const StarterPlan& plan, const std::string& prompt) {
 }
 
 int App::usePartSamples(bool announce) {
+    // The song's own folder first, then the samples folder itself for samples every song may use.
     std::vector<std::string> files;
+    if (!currentSong_.name.empty()) {
+        for (const std::string& path : listWavFiles(songSamplesDir())) {
+            const std::string name = currentSong_.name + "/" + path.substr(path.find_last_of('/') + 1);
+            if (isSafeCardName(name)) files.push_back(name);
+        }
+    }
     for (const std::string& path : listWavFiles(library_.samplesDir())) {
         const std::string name = path.substr(path.find_last_of('/') + 1);
         if (isSafeCardName(name)) files.push_back(name);
@@ -1247,7 +1254,7 @@ int App::usePartSamples(bool announce) {
             toast(placed == 1 ? "1 of your samples is on its pad"
                               : std::to_string(placed) + " of your samples are on their pads");
         } else if (files.empty() || matchPartSamples(files).empty()) {
-            toast("no samples named kick.wav, bass.wav and so on in the samples folder", 3.5f);
+            toast("no kick.wav, bass.wav and so on in samples/" + songFolderName() + " yet", 3.5f);
         } else {
             toast("your samples are already on their pads");
         }
@@ -1255,14 +1262,23 @@ int App::usePartSamples(bool announce) {
     return placed;
 }
 
-std::string App::sampleBriefPath() const {
-    return songsDir_ + (currentSong_.name.empty() ? std::string("beat") : currentSong_.name) + ".brief.md";
-}
+std::string App::sampleBriefPath() const { return songsDir_ + songFolderName() + ".brief.md"; }
+
+std::string App::songFolderName() const { return currentSong_.name.empty() ? std::string("beat") : currentSong_.name; }
+
+std::string App::songSamplesDir() const { return library_.samplesDir() + songFolderName() + "/"; }
+
+std::string App::samplePromptText() const { return samplePrompt(engine_, currentSong_.name, currentSong_.prompt); }
 
 bool App::writeSampleBrief() {
     if (options_.headless && currentSong_.name.empty()) return true;
-    const bool ok = makeDirectories(songsDir_.substr(0, songsDir_.size() - 1)) &&
-                    writeTextFile(sampleBriefPath(), sampleBrief(engine_, currentSong_.name, currentSong_.prompt));
+    // The song's samples folder is made right away, so it is there to copy into.
+    std::string shown = songSamplesDir();
+    if (shown.rfind("sdmc:", 0) == 0) shown.erase(0, 5);  // as the player sees the card on a computer
+    makeDirectories(songSamplesDir().substr(0, songSamplesDir().size() - 1));
+    const bool ok =
+        makeDirectories(songsDir_.substr(0, songsDir_.size() - 1)) &&
+        writeTextFile(sampleBriefPath(), sampleBrief(engine_, currentSong_.name, currentSong_.prompt, shown));
     if (!ok) logLine("could not write %s", sampleBriefPath().c_str());
     return ok;
 }
@@ -1441,12 +1457,15 @@ void App::draw() {
 void App::drawToast() {
     if (ui.toastTime <= 0.0f || ui.toastText.empty()) return;
     const float alpha = std::min(1.0f, ui.toastTime / 0.25f);
-    const float width = canvas_.textWidth(Font::Label, theme::kTextBody, ui.toastText) + 56.0f;
-    // Over the songs panel the toast sits just above its buttons.
-    const float top = songsPanelOpen() ? 560.0f : 624.0f;
-    const Rect pill = {(theme::kScreenWidth - width) * 0.5f, top, width, 52.0f};
+    // Over the songs panel the toast is smaller and sits in the gap of its bottom row of buttons.
+    const bool panel = songsPanelOpen();
+    const int size = panel ? theme::kTextSmall : theme::kTextBody;
+    const std::string text = panel ? canvas_.fitText(Font::Label, size, ui.toastText, 440.0f) : ui.toastText;
+    const float width = canvas_.textWidth(Font::Label, size, text) + 56.0f;
+    const float centerX = panel ? 750.0f : theme::kScreenWidth * 0.5f;
+    const Rect pill = {centerX - width * 0.5f, panel ? 619.0f : 624.0f, width, 52.0f};
     canvas_.roundRect(pill, 26.0f, theme::kInk.withAlpha(static_cast<uint8_t>(alpha * 235.0f)));
-    canvas_.text(Font::Label, theme::kTextBody, ui.toastText, pill.centerX(), pill.centerY(),
+    canvas_.text(Font::Label, size, text, pill.centerX(), pill.centerY(),
                  theme::kPaper.withAlpha(static_cast<uint8_t>(alpha * 255.0f)), AlignX::Center, AlignY::Middle);
 }
 
@@ -1755,6 +1774,10 @@ void App::runTour() {
     songsPanel_->showPlan(*this, plan, "a jazzy drum and bass track for the night bus home");
     advance(20, idle);
     shot("21-song-starter");
+    press(Button::L);  // the sample prompt
+    advance(10, idle);
+    shot("21b-sample-prompt");
+    press(Button::B);
     press(Button::R);  // use my samples: kick.wav and the like, when the tour's samples folder has them
     advance(10, idle);
     press(Button::B);

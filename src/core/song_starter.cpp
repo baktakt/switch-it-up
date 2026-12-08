@@ -299,8 +299,8 @@ bool parseStarterResponse(const std::string& body, int httpStatus, StarterPlan& 
 }
 
 std::string partForSampleFile(const std::string& fileName) {
-    // "Open_Hat.WAV" is the open hat, "chords.wav" the chords.
-    std::string stem = fileName;
+    // "Open_Hat.WAV" is the open hat, "chords.wav" the chords, also in a song's folder.
+    std::string stem = fileName.substr(fileName.find_last_of('/') + 1);
     const size_t dot = stem.find_last_of('.');
     if (dot == std::string::npos) return "";
     std::string extension = stem.substr(dot);
@@ -321,9 +321,11 @@ std::string partForSampleFile(const std::string& fileName) {
 
 std::vector<PartSample> matchPartSamples(const std::vector<std::string>& fileNames) {
     std::vector<PartSample> matches;
+    std::vector<std::string> taken;  // the first file for a part wins
     for (const std::string& file : fileNames) {
         const std::string part = partForSampleFile(file);
-        if (part.empty()) continue;
+        if (part.empty() || std::find(taken.begin(), taken.end(), part) != taken.end()) continue;
+        taken.push_back(part);
         if (part == "chord") {
             // One chord instrument rooted on C on all three voices: each voice moves to where its kit note was.
             for (const char* voice : {"chord low", "chord mid", "chord high"}) {
@@ -358,29 +360,23 @@ std::vector<std::string> partsInUse(const Engine& engine) {
     return parts;
 }
 
-std::string sampleBrief(const Engine& engine, const std::string& songName, const std::string& prompt) {
+std::string samplePrompt(const Engine& engine, const std::string& songName, const std::string& prompt) {
     std::vector<std::string> parts = partsInUse(engine);
     if (parts.empty()) parts = {"kick", "snare", "hat", "bass"};
     const Drift& drift = engine.drift();
     const std::string title = songName.empty() ? "my beat" : songName;
     const int tempo = static_cast<int>(std::lround(engine.tempo()));
     const int swing = static_cast<int>(std::lround(engine.swing() * 100.0f));
-
-    std::string text = "# Sample brief: " + title + "\n\n";
-    text +=
-        "Paste everything between the lines into Claude with the Splice connector turned on. Download the "
-        "samples you like, save them under the names Claude gives, and copy them to "
-        "`/switch/switch-it-up/samples/` on the SD card. Then open songs in the app (ZL and +) and press R: "
-        "\"use my samples\" puts each one on its pad.\n\n---\n\n";
-    text += "I'm making a song called \"" + title + "\" on Switch It Up, a small groovebox on the Nintendo Switch.";
-    if (!prompt.empty()) text += " The idea: " + prompt + ".";
     std::string key = drift::keyName(drift.key());
     key[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(key[0])));  // "F#", as musicians write it
-    text += " It runs at " + std::to_string(tempo) + " BPM in " + key + " " +
-            drift::scale(drift.scale()).name;
+
+    std::string text =
+        "I'm making a song called \"" + title + "\" on Switch It Up, a small groovebox on the Nintendo Switch.";
+    if (!prompt.empty()) text += " The idea: " + prompt + ".";
+    text += " It runs at " + std::to_string(tempo) + " BPM in " + key + " " + drift::scale(drift.scale()).name;
     text += swing > 50 ? ", with " + std::to_string(swing) + "% swing.\n\n" : ".\n\n";
     text +=
-        "Please search Splice for one-shot samples (a single hit or a single note, not loops) for these parts. "
+        "Help me find one-shot samples on Splice (a single hit or a single note, not loops) for these parts. "
         "Each plays on a pad of the groovebox:\n\n";
     std::string files;
     for (const std::string& part : parts) {
@@ -397,9 +393,26 @@ std::string sampleBrief(const Engine& engine, const std::string& songName, const
         files += (files.empty() ? "" : ", ") + part + ".wav";
     }
     text +=
-        "\nFor each part, give me two or three choices with their Splice links and say which one fits this song "
-        "best. Then tell me to save my picks as WAV files with these names: " +
-        files + ". Keep each one under 20 seconds.\n\n---\n";
+        "\nIf you can search Splice, give me two or three samples per part with their links and say which fits "
+        "best. If you can't, give me the search words and filters (instrument, genre, key, BPM) to type into "
+        "splice.com for each part, and what to listen for. Then remind me to save my picks as WAV files named " +
+        files + ", each under 20 seconds.\n";
+    return text;
+}
+
+std::string sampleBrief(const Engine& engine, const std::string& songName, const std::string& prompt,
+                        const std::string& folder) {
+    const std::string title = songName.empty() ? "my beat" : songName;
+    std::string text = "# Sample brief: " + title + "\n\n";
+    text +=
+        "Paste everything between the lines into ChatGPT, Claude or another assistant. Claude with the Splice "
+        "connector turned on searches Splice for you; others suggest what to search for on splice.com. "
+        "Download the samples you like, save them under the names given, and copy them to `" +
+        folder +
+        "` on the SD card. Then open songs in the app (ZL and +) and press R: \"use my samples\" puts each one on "
+        "its pad. The app shows this prompt too: L in the songs panel.\n\n---\n\n";
+    text += samplePrompt(engine, songName, prompt);
+    text += "\n---\n";
     return text;
 }
 

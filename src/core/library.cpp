@@ -141,7 +141,18 @@ SoundTag tagForCategory(const std::string& category) {
     return SoundTag::User;
 }
 
-bool isSafeCardName(const std::string& name) {
+bool isSafeCardName(const std::string& path) {
+    // One folder is allowed, a song's: lowercase letters, digits, spaces and dashes, as songs are named.
+    std::string name = path;
+    const size_t slash = path.find('/');
+    if (slash != std::string::npos) {
+        const std::string folder = path.substr(0, slash);
+        if (folder.empty() || folder.size() > 32 || folder.front() == ' ' || folder.back() == ' ') return false;
+        for (const char c : folder) {
+            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == ' ' || c == '-')) return false;
+        }
+        name = path.substr(slash + 1);
+    }
     if (name.size() < 5 || name.size() > 200 || name[0] == '.' || name[0] == ' ') return false;
     for (char c : name) {
         const unsigned char u = static_cast<unsigned char>(c);
