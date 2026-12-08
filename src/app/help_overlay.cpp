@@ -32,9 +32,22 @@ const Line kEverywhere[] = {
     {"zr + right stick click", "pick your mascot"},
 };
 
-// Drift has no pads on the screen, so this one is left out there.
+// Drift and sway have no pads on the screen, so this one is left out there.
 const Line kWithPads[] = {
     {"right stick click", "another sound for the pad"},
+};
+
+// On sway the shoulder buttons play, so its list is shorter.
+const Line kEverywhereOnSway[] = {
+    {"+", "play or stop"},
+    {"-", "next screen"},
+    {"zl + l  r", "pattern 1 to 8"},
+    {"left stick click", "tap the tempo"},
+    {"zl + left stick click", "metronome"},
+    {"zl + right stick click", "more swing"},
+    {"zl + plus", "save"},
+    {"zl + minus", "undo"},
+    {"zr + right stick click", "pick your mascot"},
 };
 
 const Line kPads[] = {
@@ -58,12 +71,27 @@ const Line kDrift[] = {
     {"zl + b  y  x  a", "notes 5 to 8"},
 };
 
+const Line kSway[] = {
+    {"d-pad", "hold a chord"},
+    {"l + d-pad", "four more chords"},
+    {"b  y  x  a", "pluck the reeds"},
+    {"r", "hold and lean to strum"},
+    {"zr", "hush the reeds"},
+    {"right stick", "move over the reeds"},
+    {"right stick click", "motion: this is the middle"},
+    {"left stick", "lift and swell the chord"},
+    {"zl + d-pad", "pick a control"},
+    {"zl + x  y", "change it"},
+    {"zl + a", "the chord holds itself"},
+};
+
 const Line kMixer[] = {
     {"d-pad left  right", "pick a fader"},
     {"d-pad up  down", "louder or softer"},
     {"x  y", "louder or softer"},
     {"a", "play the pad"},
     {"a on drift or click", "turn it on or off"},
+    {"a on sway", "strum, to hear its level"},
 };
 
 template <size_t Count>
@@ -113,11 +141,30 @@ void HelpOverlay::draw(App& app) {
 
     const float captionY = kPanel.y + 86.0f;
     const float firstLineY = kPanel.y + 124.0f;
-    canvas.text(Font::Label, kTextSmall, "everywhere", left, captionY, app.accent());
-    const float afterEverywhere = drawLines(canvas, kEverywhere, left, firstLineY, 204.0f);
-    if (app.ui.module != Module::Drift) drawLines(canvas, kWithPads, left, afterEverywhere, 204.0f);
+    // Lime is too light to read on paper: sway's captions are written in a darker green of the same family.
+    const Color swayInk = mix(kLime, kInk, 0.4f);
+    canvas.text(Font::Label, kTextSmall, "everywhere", left, captionY,
+                app.ui.module == Module::Sway ? swayInk : app.accent());
+    if (app.ui.module == Module::Sway) {
+        drawLines(canvas, kEverywhereOnSway, left, firstLineY, 204.0f);
+    } else {
+        const float afterEverywhere = drawLines(canvas, kEverywhere, left, firstLineY, 204.0f);
+        if (app.ui.module != Module::Drift) drawLines(canvas, kWithPads, left, afterEverywhere, 204.0f);
+    }
 
-    if (app.ui.module == Module::Mixer) {
+    if (app.ui.module == Module::Sway) {
+        canvas.text(Font::Label, kTextSmall, "in sway", right, captionY, swayInk);
+        drawLines(canvas, kSway, right, firstLineY, 180.0f);
+        // What the hands do in the air goes under the left list, where there is room for it.
+        float y = firstLineY + 9.0f * kLinePitch + 8.0f;
+        canvas.text(Font::Label, kTextSmall, "a joy-con in each hand", left, y, swayInk);
+        y += kLinePitch - 4.0f;
+        canvas.text(Font::Label, kTextSmall, "right: lean along the reeds, raise to brighten", left, y, kInkSoft);
+        y += kLinePitch - 6.0f;
+        canvas.text(Font::Label, kTextSmall, "left: lean to lift the chord, raise to swell", left, y, kInkSoft);
+        y += kLinePitch - 6.0f;
+        canvas.text(Font::Label, kTextSmall, "shake for shimmer. fingers on the screen play too", left, y, kInkSoft);
+    } else if (app.ui.module == Module::Mixer) {
         canvas.text(Font::Label, kTextSmall, "in the mixer", right, captionY, kMint);
         float y = drawLines(canvas, kMixer, right, firstLineY, 210.0f);
         canvas.text(Font::Label, kTextSmall, "touch: drag a fader, tap a name to hear it", right, y, kInkSoft);

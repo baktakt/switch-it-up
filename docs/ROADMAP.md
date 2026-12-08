@@ -38,8 +38,13 @@ from people playing it.
   dances to the beat and wears headphones while recording
 - [x] Drift, an ambient machine: a drone in a chosen key and scale, fireflies
   that ring notes of the scale, a reverb, and notes to play on top
-- [x] Mixer: a fader for every pad, group faders for the drums, drift, the
-  metronome and the main output, with meters
+- [x] Mixer: a fader for every pad, group faders for the drums, drift, sway,
+  the metronome and the main output, with meters
+- [x] Sway, an instrument for two hands: chords of drift's key and scale on
+  the D-pad, ten reeds to pluck and strum that are tuned to the chord, an
+  echo and an arpeggiator in time with the beat. With a Joy-Con in each hand
+  it is played by leaning, raising and shaking them, and a plucked note
+  buzzes in the hand
 
 ## Next: a complete first version
 
@@ -48,7 +53,8 @@ four patterns from the built-in kits or your own samples, and export it as a
 WAV, all in handheld mode.
 
 - [ ] **Hardware pass.** Measure latency and CPU load on real consoles, tune the
-  audio buffer, check the picture when docked. See the
+  audio buffer, check the picture when docked, and find out whether the
+  motion sensors and the rumble of sway feel right in the hands. See the
   [test checklist](INSTALL.md#checklist-for-a-test-on-hardware).
 - [ ] **Perform effects.** A strip on the screen edge with four effects you hold
   to play: filter, stutter, tape stop and bitcrush. The right stick sweeps the
@@ -66,9 +72,9 @@ WAV, all in handheld mode.
    pads, resample the output to a new pad, a sound page per pad (pitch,
    start, attack, decay, filter, drive, pan, volume), patterns of up to 64
    steps, chance and nudge per step, note repeat.
-2. **Switch features.** Motion play with detached Joy-Cons (see below), rumble
-   as a metronome and on pad hits, shake to roll a variation of a pattern, a
-   TV view with a larger grid for docked play.
+2. **Switch features.** More motion play with detached Joy-Cons (see below),
+   rumble as a metronome and on pad hits, shake to roll a variation of a
+   pattern, a TV view with a larger grid for docked play.
 3. **Tape and performance.** A four-track tape that records performances, more
    perform effects, export of separate stems, a jam mode for two players with
    one Joy-Con each.
@@ -80,16 +86,27 @@ fireflies follow the tempo of the beat, fireflies that ring a sound from the
 sound library instead of a bell, a granular layer built from your own
 samples, and pads that play tones in the drone's scale.
 
+Ideas for sway: record what the hands play into a loop that follows the
+pattern, a flick of the wrist that plucks a reed, a rumble switch on the
+screen, chords of your own choice on the eight cards, and a second player
+on one Joy-Con.
+
 Ideas for the sound browser: whole kits to load in one go, a search by name,
 favourites, and a way to tune a sound to the key of the beat.
 
 Not planned for now: online sharing, synthesiser engines beyond the drum
-synthesis and drift, plugin formats.
+synthesis, drift and sway, plugin formats.
 
 ## Motion play with detached Joy-Cons
 
 Each Joy-Con has an accelerometer and a gyroscope, and libnx can read them.
-The idea is to use the controllers as drumsticks and effect wands:
+Sway is the first screen that does: it is played by leaning, raising and
+shaking the controllers, and the part that works out what a hand does from
+the readings of its sensor (`src/app/motion.h`) is there for everything
+below to build on. It has not been tried on a real console yet, which is the
+first thing to do.
+
+The next idea is to use the controllers as drumsticks and effect wands:
 
 - **Air drums.** Swing a Joy-Con down and the app fires a pad when it sees the
   sharp stop at the end of the swing. The strength of the swing sets the
@@ -111,8 +128,8 @@ will snap to the grid by default. A small prototype early on will show whether
 it feels tight enough.
 
 The code is ready for it: every pad hit already goes through one function, and
-the input layer is a plain struct that a new source can fill. See
-[ARCHITECTURE.md](ARCHITECTURE.md#adding-another-way-to-play).
+the readings of the sensors already arrive in the input layer. See
+[ARCHITECTURE.md](ARCHITECTURE.md#motion).
 
 ## Want to help?
 

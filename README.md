@@ -35,9 +35,17 @@ instrument.
   and ring soft bells in the same scale. The drone and the bells have five
   sounds each to choose from. Touch the pond to play notes on top,
   then go back to the pads: the drone keeps playing under your beat.
+- **Sway, an instrument for two hands.** One hand holds a chord on the
+  D-pad, the other plucks and strums ten reeds that are always tuned to that
+  chord, so every note fits. It plays in the key and scale of drift. With a
+  Joy-Con in each hand you lean the right one along the reeds, raise a hand
+  to open the sound up and shake it for a shimmer, and a plucked note buzzes
+  in the hand that played it. An echo follows the tempo and an arpeggiator
+  plucks in time with the beat. The sticks and the touch screen play it
+  too.
 - **Mixer.** A fader for every pad, plus faders for all the drums, the
-  ambient machine, the metronome and the main output. Pull the drone down
-  under the beat, or the hats down under the kick, while it plays.
+  ambient machine, sway, the metronome and the main output. Pull the drone
+  down under the beat, or the hats down under the kick, while it plays.
 - **The small things.** Tap tempo, metronome, undo, autosave, and a pixel
   mascot that nods and wags to your beat and puts on headphones to record.
   Dog person or cat person? The app asks on the first start.
@@ -45,10 +53,10 @@ instrument.
 | Sequencer | Drift |
 | --- | --- |
 | ![Step sequencer](docs/images/sequencer.png) | ![The drift screen with a drone in a minor](docs/images/drift.png) |
-| **Recording** | **Mixer** |
-| ![Recording a kick](docs/images/recording.png) | ![The mixer with the drone pulled down under the beat](docs/images/mixer.png) |
-
-![The question of the first start: a dog, a cat or a boombox](docs/images/mascots.png)
+| **Sway** | **Mixer** |
+| ![The sway screen: a chord sounds and a hand strums the reeds](docs/images/sway.png) | ![The mixer with the drone pulled down under the beat](docs/images/mixer.png) |
+| **Recording** | **The first start** |
+| ![Recording a kick](docs/images/recording.png) | ![The question of the first start: a dog, a cat or a boombox](docs/images/mascots.png) |
 
 What comes next is in the [roadmap](docs/ROADMAP.md): perform effects, a
 pattern chain with WAV export, a sample chopper, and playing the pads by
@@ -83,7 +91,7 @@ test on hardware and help when something goes wrong.
 | Left stick click | Tap the tempo | Metronome |
 | Right stick click | Pick another sound for the pad | Step through swing amounts |
 | + | Play / stop | Save |
-| - | Pads, sequencer, drift, mixer | Undo |
+| - | Pads, sequencer, drift, sway, mixer | Undo |
 | + and - held together | Exit | |
 
 Hold a finger on a pad for a moment and the sound browser opens for that pad.
@@ -92,7 +100,15 @@ In the sequencer the D-pad moves the cursor, A turns a step on or off, X and Y
 make it louder or softer. In drift, A starts and stops the drone, the D-pad
 picks a control and X and Y turn it up or down; with ZL held the D-pad and
 face buttons play the first eight notes of the scale. In the mixer, left and
-right pick a fader and up and down move it. Everything is listed in [docs/CONTROLS.md](docs/CONTROLS.md),
+right pick a fader and up and down move it.
+
+Sway is played with both hands. The D-pad holds a chord, and with L held it
+holds four more. B, Y, X and A pluck the four reeds under your hand. Lean the
+right Joy-Con, or push the right stick, to move the hand along the reeds, and
+hold R while you do it to strum. ZR hushes the reeds. On that screen L, R and
+ZR play, so they do not change the bank or record.
+
+Everything is listed in [docs/CONTROLS.md](docs/CONTROLS.md),
 including the keyboard layout of the desktop build. On the console, touch the
 `?` in the top bar for the same list.
 
@@ -192,8 +208,8 @@ cmake --build --preset switch
 src/core      audio engine, sequencer, kits, WAV and project files (no SDL, no libnx)
 src/app       screens, widgets, drawing, input handling, the sound library
 src/platform  the two places that know the hardware: Switch and desktop
-tests         unit tests for the core, the input handling and the sound library
-tools         offline renderer for the kits, the demo and drift, a sound library client, icon generator
+tests         unit tests for the core, the input handling, motion and the sound library
+tools         offline renderer for the kits, the demo, drift and sway, a sound library client, icon generator
 docs          guides, roadmap, architecture
 ```
 

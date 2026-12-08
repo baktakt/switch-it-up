@@ -1,5 +1,5 @@
 // Saving and loading a project: tempo, swing, all pattern data, the
-// settings of the ambient machine and the mixer.
+// settings of the ambient machine, of sway and of the mixer.
 //
 // The file is plain text so it can be read, diffed and fixed by hand:
 //
@@ -8,7 +8,8 @@
 //     swing 0.56
 //     pattern 1
 //     drift key 9           <- settings of the ambient machine, one per line
-//     mix drums 8           <- mixer faders: drums, drift, click and main, 0..10
+//     sway echo 4           <- settings of the instrument for two hands, one per line
+//     mix drums 8           <- mixer faders: drums, drift, sway, click and main, 0..10
 //     mix pad 3 6           <- a pad's own fader, only written when it is not 8
 //     step 1 1 1 120 0      <- pattern, pad, step, velocity, pitch (all counted from 1)
 #pragma once

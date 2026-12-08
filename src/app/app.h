@@ -11,8 +11,10 @@
 #include "app/audio_output.h"
 #include "app/canvas.h"
 #include "app/input.h"
+#include "app/motion.h"
 #include "app/sound_bank.h"
 #include "app/sound_library.h"
+#include "app/sway_player.h"
 #include "app/theme.h"
 #include "core/audio_health.h"
 #include "core/engine.h"
@@ -49,6 +51,11 @@ enum : int {
     TabMixer,
     MixerFader,  // index: the strip, see MixerScreen
     MixerName,   // the name at the top of a pad strip: plays the pad
+    TabSway,
+    SwayReeds,    // index: the reed the finger plucked last
+    SwayChord,    // index: the chord card
+    SwayHold,     // the chip that makes a chord hold itself
+    SwayControl,  // index: the control
 };
 }  // namespace Zone
 
@@ -93,6 +100,7 @@ struct UiState {
     int selectedPad = 0;  // 0..kNumPads-1: the track the cursor is on, the pad the step strip shows
     int cursorStep = 0;
     int driftCursor = 0;       // the selected control on the drift screen
+    int swayCursor = 0;        // the selected control on the sway screen
     int mixerBus = -1;         // the selected group fader on the mixer, -1 when a pad strip is selected
     bool shift = false;        // ZL is held
     bool erasing = false;      // ZL and ZR are held: hits clear a pad instead of playing it
@@ -108,6 +116,10 @@ struct UiState {
     float petPickerAge = 0.0f;   // seconds since the panel opened
     std::string toastText;
     float toastTime = 0.0f;
+
+    // From settings.txt: how tilting a controller plays, and whether a plucked note is felt in the hand.
+    MotionMode motionMode = MotionMode::On;
+    bool rumble = true;
 };
 
 class SoundBrowser;  // app/sound_browser.h
@@ -115,6 +127,7 @@ class TopBar;
 class PadsScreen;
 class SequencerScreen;
 class DriftScreen;
+class SwayScreen;
 class MixerScreen;
 class HelpOverlay;
 class PetPicker;
@@ -142,6 +155,9 @@ public:
     void toggleRecordLatch();
     void toggleMetronome();
     void toggleDrone();
+    // The way the controllers are held right now becomes the rest position of the motion.
+    void centerMotion(bool announce);
+    void changeMotionMode(int direction);
     void openPetPicker();
     void choosePet(Pet pet);  // closes the picker and remembers the answer
     void tapTempo();
@@ -163,7 +179,16 @@ public:
     SoundLibrary& library() { return library_; }
     Canvas& canvas() { return canvas_; }
     Input& input() { return input_; }
+    SwayPlayer& swayPlayer() { return swayPlayer_; }
     UiState ui;
+
+    // What the hands do with the motion sensors, the way sway wants it: with
+    // one sensor only, it is the right hand.
+    void readHands(HandMotion& left, HandMotion& right) const;
+    bool motionFound() const;  // there is a motion sensor
+    // The sway screen calls this in every frame in which the buttons are its
+    // own. True when they were not in the frame before.
+    bool swayTakesButtons();
 
     // The pattern shown on screen: a queued pattern counts once it is requested.
     int shownPattern() const;
@@ -185,6 +210,8 @@ private:
     void restorePadSounds();
     void restoreCardSounds();
     void pollLibrary();
+    void updateMotion(double dt);
+    void feelSway();
     bool openAudio();
     bool openBufferedAudio(int bufferFrames);
     bool openDirectAudio();
@@ -206,6 +233,7 @@ private:
     PadsScreen* padsScreen_ = nullptr;
     SequencerScreen* sequencerScreen_ = nullptr;
     DriftScreen* driftScreen_ = nullptr;
+    SwayScreen* swayScreen_ = nullptr;
     MixerScreen* mixerScreen_ = nullptr;
     HelpOverlay* helpOverlay_ = nullptr;
     PetPicker* petPicker_ = nullptr;
@@ -247,6 +275,16 @@ private:
     bool playbackFlag_ = false;
     bool wasRecording_ = false;
     bool samplesAnnounced_ = false;
+
+    // Sway: what the motion sensors say about each hand, and who plays what.
+    Motion motion_[kNumMotionSensors];
+    SwayPlayer swayPlayer_;
+    bool swayHasButtons_ = false;   // the sway screen has the buttons in this frame
+    bool swayHadButtons_ = false;   // and it had them in the one before
+    bool settingsChanged_ = false;  // settings.txt is behind: it is written when the hands are still
+    uint32_t seenReeds_[sway::kNumStrings] = {};
+    bool sensorSeen_[kNumMotionSensors] = {};
+    int sensorNotes_ = 0;  // lines the log has spent on sensors that come and go
 
     // Frame times for the log, to see how a console keeps up.
     long frames_ = 0;

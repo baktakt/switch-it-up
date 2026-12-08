@@ -60,7 +60,7 @@ The app keeps everything in its own folder:
 | --- | --- |
 | `/switch/switch-it-up/project.siu` | Your beat. Plain text, saved by itself a few seconds after a change and when you leave. |
 | `/switch/switch-it-up/samples/` | Your WAV files. The first 32, in alphabetical order, load onto banks c and d. |
-| `/switch/switch-it-up/settings.txt` | What you picked for yourself: the mascot. If the app ever had to enlarge its sound buffers, their size is here too. Plain text. Delete it and the app asks again. You can add the line `audio-output buffered` to it, see "The sound crackles" below. |
+| `/switch/switch-it-up/settings.txt` | What you picked for yourself: the mascot, and the `motion` setting of the sway screen if you changed it. If the app ever had to enlarge its sound buffers, their size is here too. Plain text. Delete it and the app asks again. You can add the line `audio-output buffered` to it, see "The sound crackles" below, or `rumble off`, see "Sway" below. |
 | `/switch/switch-it-up/log.txt` | What the app did the last time it ran: how it started, what it loaded, how smoothly it drew. Attach it to bug reports. |
 | `/switch/switch-it-up/pad-sounds.txt` | Which sound you chose for which pad in the sound browser. Plain text. Delete it and all pads play their own sounds again. |
 | `/switch/switch-it-up/library/` | The sounds you tried from the sound library, and the list of what the library has. Safe to delete: the app downloads again what it needs. |
@@ -145,6 +145,29 @@ minutes are enough:
 13. **Drift sounds.** On the drift screen, start the drone and step through
     the drone sounds and the bell sounds. Listen for clicks when the drone
     changes and for crackles with all six fireflies flying.
+14. **Sway, with the Joy-Cons on the console.** Touch `sway` in the top bar.
+    Hold the D-pad to the left: a chord sounds and the moon turns full.
+    Press B, Y, X and A: four reeds ring, and each one buzzes in your right
+    hand. Now tilt the console like a steering wheel. The firefly should
+    move along the reeds to the side that goes down. Tip the far edge of
+    the console up: the firefly should rise and the notes get brighter.
+    Hold R and tilt from side to side for a strum.
+15. **Sway, with a Joy-Con in each hand.** Take the Joy-Cons off, hold them
+    the way that is comfortable, and click the right stick. A note says
+    "motion: this is the middle now". Turn your right wrist to the right, as
+    if you turned a door handle: the firefly should go to the right. Raise
+    the right hand: it should rise. Hold a chord and turn the left wrist:
+    the moon should move to that side and the chord climb or sink. Raise
+    the left hand: the moon rises and the chord swells. Shake a hand: the
+    reeds tremble and the sound wobbles. Then start the beat with + and
+    play along.
+
+Sway is the newest part and the one that was written without a console at
+hand, so for steps 14 and 15 every detail helps: whether a direction was the
+wrong way round and which setting of the `motion` control put it right,
+whether the firefly stands still when your hands do, whether it lags behind,
+how far you had to turn your wrist, and how the buzz feels. The lines of
+`log.txt` that start with `controllers:` and `motion:` say what the app saw.
 
 When you [report what you found](https://github.com/baktakt/switch-it-up/issues/new/choose),
 please include the console model (original, Lite or OLED), the firmware and
@@ -182,6 +205,22 @@ If the sound is bad and no note shows, or there is no sound at all, add the
 line `audio-output buffered` to `settings.txt`. The app then uses the steady
 way from the start. Please also open an issue and attach `log.txt`. Its
 lines starting with `audio:` say what the console did.
+
+**Sway: leaning or raising a controller goes the wrong way, or does
+nothing.** The `motion` control at the bottom right of the sway screen has
+five settings. `flip lean` turns left and right around, `flip raise` turns
+up and down around, `flip both` does both, and `off` leaves the playing to
+the sticks: the right stick moves the hand over the reeds, the left stick
+lifts and swells the chord. The setting is remembered. If the control reads
+`motion: no sensor`, the app found no motion sensor in what you hold. If
+the firefly sits off to one side while your hands are still, click the
+right stick: the way you hold the controllers at that moment becomes the
+middle. Please tell us which setting you needed, and attach `log.txt`.
+
+**Sway: the buzz in the controllers is unpleasant, or the sound wobbles
+with every note you pluck.** Add the line `rumble off` to `settings.txt`.
+The wobble would mean that the app takes the buzz of the motor for a shake
+of your hand, which it tries not to. Please report that too.
 
 **"could not read your beat".** The project file was damaged. The app moved it
 to `project.siu.broken` and started with the demo beat. The file is plain

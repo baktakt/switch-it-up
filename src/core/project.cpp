@@ -34,7 +34,21 @@ void applyDriftSetting(Drift& drift, const char* name, int value) {
     if (std::strcmp(name, "haze") == 0) drift.setHaze(value);
 }
 
-const char* const kBusNames[kNumBuses] = {"drums", "drift", "click", "main"};
+// The named settings go round in a circle in their setters, so a number from
+// a newer build that this one does not know is left out instead.
+void applySwaySetting(Sway& sway, const char* name, int value) {
+    if (std::strcmp(name, "octave") == 0) sway.setOctave(value);
+    if (std::strcmp(name, "chords") == 0 && value >= 0 && value < sway::kNumShapes) sway.setShape(value);
+    if (std::strcmp(name, "sound") == 0 && value >= 0 && value < sway::kNumChordSounds) sway.setChordSound(value);
+    if (std::strcmp(name, "level") == 0) sway.setChordLevel(value);
+    if (std::strcmp(name, "note") == 0 && value >= 0 && value < sway::kNumNoteSounds) sway.setNoteSound(value);
+    if (std::strcmp(name, "tone") == 0) sway.setTone(value);
+    if (std::strcmp(name, "echo") == 0) sway.setEcho(value);
+    if (std::strcmp(name, "arp") == 0 && value >= 0 && value < sway::kNumArps) sway.setArp(value);
+    if (std::strcmp(name, "pace") == 0 && value >= 0 && value < sway::kNumPaces) sway.setPace(value);
+}
+
+const char* const kBusNames[kNumBuses] = {"drums", "drift", "sway", "click", "main"};
 
 void applyMixSetting(Engine& engine, const char* name, int value) {
     for (int bus = 0; bus < kNumBuses; ++bus) {
@@ -65,6 +79,17 @@ std::string serializeProject(const Engine& engine) {
     out << "drift wander " << drift.wander() << '\n';
     out << "drift sparkle " << drift.sparkle() << '\n';
     out << "drift haze " << drift.haze() << '\n';
+    const Sway& sway = engine.sway();
+    out << "# sway <setting> <value>: the instrument for two hands. It plays in drift's key and scale\n";
+    out << "sway octave " << sway.octave() << '\n';
+    out << "sway chords " << sway.shape() << '\n';
+    out << "sway sound " << sway.chordSound() << '\n';
+    out << "sway level " << sway.chordLevel() << '\n';
+    out << "sway note " << sway.noteSound() << '\n';
+    out << "sway tone " << sway.tone() << '\n';
+    out << "sway echo " << sway.echo() << '\n';
+    out << "sway arp " << sway.arp() << '\n';
+    out << "sway pace " << sway.pace() << '\n';
     out << "# mix <bus> <level 0-10> and mix pad <pad> <level 0-10>: the mixer, 8 plays a sound as it is\n";
     for (int bus = 0; bus < kNumBuses; ++bus) {
         out << "mix " << kBusNames[bus] << ' ' << engine.busLevel(static_cast<Bus>(bus)) << '\n';
@@ -118,6 +143,8 @@ bool parseProject(Engine& engine, const std::string& text, std::string* error) {
             engine.setStep(pattern - 1, pad - 1, index - 1, step);  // out of range cells are ignored
         } else if (std::sscanf(line.c_str(), "drift %15s %d", name, &setting) == 2) {
             applyDriftSetting(engine.drift(), name, setting);
+        } else if (std::sscanf(line.c_str(), "sway %15s %d", name, &setting) == 2) {
+            applySwaySetting(engine.sway(), name, setting);
         } else if (std::sscanf(line.c_str(), "mix pad %d %d", &pad, &setting) == 2) {
             engine.setPadLevel(pad - 1, setting);  // out of range pads are ignored
         } else if (std::sscanf(line.c_str(), "mix %15s %d", name, &setting) == 2) {

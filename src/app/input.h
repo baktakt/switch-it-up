@@ -2,8 +2,10 @@
 //
 // Each platform fills a RawInput every frame (see platform/platform.h). The
 // Input class turns that into presses, releases and touch gestures. New ways
-// to play, such as Joy-Con motion, only need to fill RawInput or call
-// App::hitPad, the rest of the app does not care where a hit came from.
+// to play only need to fill RawInput or call App::hitPad, the rest of the app
+// does not care where a hit came from. Joy-Con motion comes in the same way:
+// the readings of the sensors are passed on as they are, and app/motion.h
+// works out what the hands do.
 #pragma once
 
 #include <cstdint>
@@ -33,6 +35,26 @@ enum : uint32_t {
 }  // namespace Button
 
 constexpr int kMaxTouches = 10;
+constexpr int kMaxMotionSamples = 8;  // readings a sensor may deliver in one frame: it measures 200 times a second
+constexpr int kNumMotionSensors = 2;
+
+// One reading of a motion sensor, in the directions of a console that lies
+// flat in front of the player: x points to the right, y away from the player
+// and z up, out of the screen.
+struct MotionSample {
+    // The pull on the sensor in g. At rest that is the pull of the earth: (0, 0, -1) when it lies flat.
+    float accel[3] = {0.0f, 0.0f, 0.0f};
+    // How fast it turns around each of the three directions, in turns per second. Seen from the tip of
+    // a direction, a positive turn goes against the clock.
+    float gyro[3] = {0.0f, 0.0f, 0.0f};
+};
+
+// What one motion sensor reports for one frame.
+struct MotionInput {
+    bool present = false;
+    int count = 0;  // readings that are new this frame, the oldest first
+    MotionSample samples[kMaxMotionSamples];
+};
 
 // What a platform reports for one frame.
 struct RawInput {
@@ -48,6 +70,9 @@ struct RawInput {
     Point touches[kMaxTouches];
     uint32_t padKeys = 0;  // bit n is held: play pad n+1 of the current bank (computer keyboard)
     bool quit = false;     // the platform asks the app to close
+    // The motion sensors. 0 is the left Joy-Con. 1 is the right Joy-Con, or the only
+    // sensor there is: the console held in both hands, or a controller in one piece.
+    MotionInput motion[kNumMotionSensors];
 };
 
 // One finger on the screen, from the frame it lands to the frame it lifts.
@@ -74,6 +99,10 @@ public:
     bool held(uint32_t buttons) const { return (held_ & buttons) == buttons; }
     bool pressed(uint32_t button) const { return (pressed_ & button) != 0; }
     bool released(uint32_t button) const { return (released_ & button) != 0; }
+    // All buttons at once, as Button bits.
+    uint32_t heldButtons() const { return held_; }
+    uint32_t pressedButtons() const { return pressed_; }
+    uint32_t releasedButtons() const { return released_; }
     uint32_t padKeysPressed() const { return padKeysPressed_; }
     uint32_t padKeysHeld() const { return padKeysHeld_; }
 
@@ -81,9 +110,14 @@ public:
     int stepX() const { return stepX_; }
     int stepY() const { return stepY_; }
 
-    // The right stick as it is: -1..1, right and down are positive.
+    // The sticks as they are: -1..1, right and down are positive.
+    float leftX() const { return leftX_; }
+    float leftY() const { return leftY_; }
     float rightX() const { return rightX_; }
     float rightY() const { return rightY_; }
+
+    // What a motion sensor reported this frame. See RawInput for which is which.
+    const MotionInput& motion(int sensor) const { return motion_[sensor == 0 ? 0 : 1]; }
 
     std::vector<Touch>& touches() { return touches_; }
     bool quitRequested() const { return quit_; }
@@ -100,7 +134,9 @@ private:
     uint32_t held_ = 0, pressed_ = 0, released_ = 0;
     uint32_t padKeysHeld_ = 0, padKeysPressed_ = 0;
     int stepX_ = 0, stepY_ = 0;
+    float leftX_ = 0.0f, leftY_ = 0.0f;
     float rightX_ = 0.0f, rightY_ = 0.0f;
+    MotionInput motion_[kNumMotionSensors];
     Repeater repeatX_, repeatY_;
     std::vector<Touch> touches_;
     bool quit_ = false;
