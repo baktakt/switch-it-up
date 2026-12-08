@@ -4322,8 +4322,11 @@ void testFiles() {
     CHECK(!siu::fileExists(path + ".tmp"));
 
     // The files of the app under its old name move to the new folder, the app itself and anything newer stay.
-    const std::string oldFolder = root + "/switch/switch-it-up";
-    const std::string newFolder = root + "/switch/sway/";
+    // A fresh place every run: an earlier run of the tests may have left its folders behind.
+    const std::string card =
+        root + "/card-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const std::string oldFolder = card + "/switch/switch-it-up";
+    const std::string newFolder = card + "/switch/sway/";
     CHECK(siu::makeDirectories(oldFolder + "/samples"));
     CHECK(siu::writeTextFile(oldFolder + "/project.siu", "my beat\n"));
     CHECK(siu::writeTextFile(oldFolder + "/samples/kick.txt", "a kick\n"));
@@ -4344,7 +4347,7 @@ void testFiles() {
     CHECK_EQ(siu::moveFolderContents(oldFolder, newFolder, ".nro"), 0);
     struct stat gone;
     CHECK(stat(oldFolder.c_str(), &gone) != 0);
-    CHECK_EQ(siu::moveFolderContents(root + "/nowhere", newFolder, ".nro"), 0);
+    CHECK_EQ(siu::moveFolderContents(card + "/nowhere", newFolder, ".nro"), 0);
 
     const float audio[4] = {0.0f, 0.5f, -0.5f, 0.0f};
     CHECK(siu::saveWav16(nested + "/Snare.WAV", audio, 4, 1, 48000));

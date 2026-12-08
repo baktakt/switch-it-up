@@ -121,8 +121,8 @@ bool App::init(const AppOptions& options) {
     dataDir_ = options_.dataDir.empty() ? platform::dataDirectory() : options_.dataDir;
     if (!dataDir_.empty() && dataDir_.back() != '/') dataDir_ += '/';
     // The app used to be called Switch It Up and kept its files under that name: bring them along.
-    int movedFiles = 0;
-    if (options_.dataDir.empty()) movedFiles = moveFolderContents(platform::oldDataDirectory(), dataDir_, ".nro");
+    const std::string oldDataDir = options_.dataDir.empty() ? platform::oldDataDirectory() : std::string();
+    const int movedFiles = moveFolderContents(oldDataDir, dataDir_, ".nro");
     projectPath_ = dataDir_ + "project.siu";
     settingsPath_ = dataDir_ + "settings.txt";
     songsDir_ = dataDir_ + "songs/";
@@ -132,7 +132,7 @@ bool App::init(const AppOptions& options) {
     // On a console the log file is the only way to see what went wrong.
     if (!options_.headless) logToFile(dataDir_ + "log.txt");
     logLine("sway %s on %s%s", version(), platform::name(), platform::limitedMemory() ? ", applet mode" : "");
-    if (movedFiles > 0) logLine("moved %d files and folders over from %s", movedFiles, platform::oldDataDirectory().c_str());
+    if (movedFiles > 0) logLine("moved %d files and folders over from %s", movedFiles, oldDataDir.c_str());
     if (!haveFolders) logLine("cannot create %s", samplesDir.c_str());
 
     Uint32 systems = SDL_INIT_VIDEO | SDL_INIT_TIMER;

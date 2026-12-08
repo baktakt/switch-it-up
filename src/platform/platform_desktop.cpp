@@ -443,8 +443,12 @@ std::string dataDirectory() {
 
 std::string oldDataDirectory() {
     if (std::getenv("SIU_DATA_DIR")) return "";
-    const std::string path = preferencePath("switch-it-up");
-    return path == "./" ? "" : path;
+    // Worked out from the new folder rather than asked of SDL, which would make the old folder again.
+    std::string path = preferencePath("sway");
+    const std::string tail = "sway/sway/";
+    if (path.size() < tail.size() || path.compare(path.size() - tail.size(), tail.size(), tail) != 0) return "";
+    path.resize(path.size() - tail.size());
+    return path + "switch-it-up/switch-it-up/";
 }
 
 bool limitedMemory() { return false; }
