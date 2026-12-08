@@ -422,3 +422,4 @@ Command line options:
 | --- | --- |
 | `--data <dir>` | Keep the project and the `samples` folder in `<dir>`. The environment variable `SIU_DATA_DIR` does the same |
 | `--tour <dir>` | Play a scripted tour of the app and save a picture of every screen as BMP files in `<dir>` |
+| `--film <dir>` | Play sway by a script and keep every picture and the sound in `<dir>`. `python3 tools/film.py` makes a video of the two |

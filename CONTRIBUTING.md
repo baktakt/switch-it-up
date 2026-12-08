@@ -68,7 +68,7 @@ short and explains how the parts fit together.
 
    Start with an empty `tour-data` folder so the tour begins from the demo
    beat. `python3 tools/screenshots.py` refreshes the pictures the README
-   uses.
+   uses, and `python3 tools/film.py` makes a video of sway being played.
 5. If you changed a sound, listen to it:
    `./build/desktop/siu-render --kits out` writes every sound as a WAV file,
    and `./build/desktop/siu-render --drift out.wav 40 organ glass` renders

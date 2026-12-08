@@ -92,6 +92,7 @@ enum : int {
 struct AppOptions {
     bool headless = false;      // fixed time step and no audio device, for tests and screenshots
     std::string screenshotDir;  // run the scripted tour and save a picture of every screen here
+    std::string filmDir;        // play sway by a script and keep every picture and the sound here
     std::string dataDir;        // overrides the platform's data folder
 };
 
@@ -256,6 +257,7 @@ private:
     void draw();
     void drawToast();
     void runTour();
+    void runFilm();  // app/film.cpp
     uint32_t projectFingerprint() const;
     void restorePadSounds();
     void restoreCardSounds();
@@ -301,6 +303,9 @@ private:
     std::string padSoundsPath_;
     std::vector<int> restoreTickets_;  // saved pad sounds that are still loading after the start
     int restoreFailures_ = 0;
+
+    // Headless only: the sound frame() renders by hand is also added here. The film sets it.
+    std::vector<float>* tape_ = nullptr;
 
     bool running_ = false;
     bool ready_ = false;  // init() finished: there is a project worth saving on the way out

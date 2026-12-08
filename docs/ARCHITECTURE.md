@@ -564,6 +564,12 @@ is kept as `pad-sounds.txt.broken` and the pads keep their own sounds.
   `SDL_AUDIODRIVER=dummy` it needs neither a display nor a sound card. CI
   runs it on every change and keeps the pictures, and the screenshots in the
   README come from it.
+- `switch-it-up --film <dir>` plays sway by a script, with two made-up hands
+  that lean, rise and shake the way the motion sensors would report it. It
+  keeps every picture and the sound the engine makes for it, sixty pictures
+  and 48000 frames of sound to the second, so the two cannot drift apart.
+  `python3 tools/film.py` runs it, draws the two controllers with the
+  buttons that are down beside the screen and has ffmpeg make a video of it.
 
 ## Desktop specifics
 

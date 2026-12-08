@@ -19,6 +19,7 @@ add_executable(switch-it-up
     audio_output.cpp
     canvas.cpp
     drift_screen.cpp
+    film.cpp
     help_overlay.cpp
     http.cpp
     input.cpp

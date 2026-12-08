@@ -320,6 +320,10 @@ void App::run() {
         runTour();
         return;
     }
+    if (!options_.filmDir.empty()) {
+        runFilm();
+        return;
+    }
 
     Uint64 last = SDL_GetPerformanceCounter();
     const double frequency = static_cast<double>(SDL_GetPerformanceFrequency());
@@ -358,6 +362,7 @@ void App::frame(double dt) {
         while (frames > 0) {
             const int count = std::min(frames, 1024);
             engine_.render(scratch, count);
+            if (tape_) tape_->insert(tape_->end(), scratch, scratch + 2 * count);
             frames -= count;
         }
     }
