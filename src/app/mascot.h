@@ -14,6 +14,9 @@ struct MascotPose {
     double time = 0.0;  // seconds, for moves that do not follow the beat
 };
 
+// What the mascot is called: pepper the dog, miso the cat, boomer the boombox.
+const char* petCallName(Pet pet);
+
 // Draws the mascot centred on cx, cy. One pixel of its art covers `pixel`
 // pixels of the screen: the art is 22 wide and 20 high.
 void drawMascot(Canvas& canvas, Pet pet, const MascotState& state, const MascotPose& pose, Color accent, float cx,

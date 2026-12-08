@@ -396,7 +396,8 @@ std::string SongsPanel::starterStatus(App& app) const {
     if (writing()) {
         const int seconds = static_cast<int>(app.ui.time - jobStarted_);
         const int dots = static_cast<int>(app.ui.time * 3.0) % 4;
-        return std::string(app.keys().splice() ? "claude is digging through splice" : "claude is writing") +
+        return std::string(petCallName(app.ui.pet)) +
+               (app.keys().splice() ? " is digging in splice" : " is writing") +
                std::string(static_cast<size_t>(dots), '.') + std::string(static_cast<size_t>(3 - dots), ' ') + "  " +
                std::to_string(seconds) + " s";
     }
