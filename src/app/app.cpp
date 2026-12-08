@@ -320,6 +320,10 @@ void App::run() {
         runTour();
         return;
     }
+    if (!options_.promoDir.empty()) {
+        runPromo();
+        return;
+    }
     if (!options_.filmDir.empty()) {
         runFilm();
         return;
@@ -368,6 +372,7 @@ void App::frame(double dt) {
     }
     update(dt);
     draw();
+    if (afterDraw_) afterDraw_();
     SDL_RenderPresent(renderer_);
 }
 

@@ -34,9 +34,9 @@ public:
     void update(App& app, double dt);
     void draw(App& app);
 
-private:
     static Rect labelRect(int row);
     static Rect cellRect(int row, int column);
+private:
     static Rect pageRect();
     static bool cellAt(float x, float y, int& row, int& column);
     void toggleStep(App& app, int pad, int column);

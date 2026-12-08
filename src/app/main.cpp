@@ -29,6 +29,9 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--film") == 0 && i + 1 < argc) {
             options.filmDir = argv[++i];
             options.headless = true;
+        } else if (std::strcmp(argv[i], "--promo") == 0 && i + 1 < argc) {
+            options.promoDir = argv[++i];
+            options.headless = true;
         } else if (std::strcmp(argv[i], "--data") == 0 && i + 1 < argc) {
             options.dataDir = argv[++i];
         } else if (std::strcmp(argv[i], "--help") == 0) {

@@ -20,6 +20,7 @@ add_executable(switch-it-up
     canvas.cpp
     drift_screen.cpp
     film.cpp
+    promo.cpp
     help_overlay.cpp
     http.cpp
     input.cpp

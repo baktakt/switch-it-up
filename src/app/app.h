@@ -2,6 +2,8 @@
 // and offers the actions that buttons, touches and other inputs trigger.
 #pragma once
 
+#include <functional>
+
 #include <array>
 #include <memory>
 #include <string>
@@ -93,6 +95,7 @@ struct AppOptions {
     bool headless = false;      // fixed time step and no audio device, for tests and screenshots
     std::string screenshotDir;  // run the scripted tour and save a picture of every screen here
     std::string filmDir;        // play sway by a script and keep every picture and the sound here
+    std::string promoDir;       // play the promo film by a script
     std::string dataDir;        // overrides the platform's data folder
 };
 
@@ -258,6 +261,7 @@ private:
     void drawToast();
     void runTour();
     void runFilm();  // app/film.cpp
+    void runPromo();  // app/promo.cpp
     uint32_t projectFingerprint() const;
     void restorePadSounds();
     void restoreCardSounds();
@@ -306,6 +310,7 @@ private:
 
     // Headless only: the sound frame() renders by hand is also added here. The film sets it.
     std::vector<float>* tape_ = nullptr;
+    std::function<void()> afterDraw_;  // the promo draws over the screen here
 
     bool running_ = false;
     bool ready_ = false;  // init() finished: there is a project worth saving on the way out
