@@ -40,7 +40,7 @@ jobs:
           SDL_VIDEODRIVER: dummy
           SDL_AUDIODRIVER: dummy
         run: |
-          ./build/desktop/switch-it-up --tour tour --data tour-data
+          ./build/desktop/sway --tour tour --data tour-data
           # Every picture the tour takes must be there.
           test "$(ls tour/*.bmp | wc -l)" -eq "$(grep -c 'shot("' src/app/app.cpp)"
 
@@ -90,8 +90,8 @@ jobs:
       - name: Keep the .nro
         uses: actions/upload-artifact@v7
         with:
-          name: switch-it-up-nro
-          path: build/switch/switch-it-up.nro
+          name: sway-nro
+          path: build/switch/sway.nro
           if-no-files-found: error
 
   release:
@@ -104,7 +104,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: switch-it-up-nro
+          name: sway-nro
 
       - name: Create a draft release with the .nro
         env:
@@ -113,8 +113,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           # A zip with the folder layout of the SD card, for people who just want to copy it over.
-          mkdir -p sd/switch/switch-it-up
-          cp switch-it-up.nro sd/switch/switch-it-up/
-          (cd sd && zip -r "../switch-it-up-$TAG.zip" switch)
-          gh release create "$TAG" "switch-it-up-$TAG.zip" switch-it-up.nro \
-            --draft --verify-tag --generate-notes --title "Switch It Up $TAG"
+          mkdir -p sd/switch/sway
+          cp sway.nro sd/switch/sway/
+          (cd sd && zip -r "../sway-$TAG.zip" switch)
+          gh release create "$TAG" "sway-$TAG.zip" sway.nro \
+            --draft --verify-tag --generate-notes --title "Sway $TAG"

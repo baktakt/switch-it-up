@@ -1,6 +1,6 @@
 # Architecture
 
-Switch It Up is one C++17 program in three layers. Each layer only knows the
+Sway is one C++17 program in three layers. Each layer only knows the
 ones below it.
 
 ```
@@ -559,7 +559,7 @@ is kept as `pad-sounds.txt.broken` and the pads keep their own sounds.
   Two more renderers do not follow the model: one plays nothing on a tick
   now and then, and one has news that is a tick older at some wake-ups. The
   feed has to find the first out and must not mind the second.
-- `switch-it-up --tour <dir>` drives the real app with scripted input and
+- `sway --tour <dir>` drives the real app with scripted input and
   saves a picture of every screen. With `SDL_VIDEODRIVER=dummy` and
   `SDL_AUDIODRIVER=dummy` it needs neither a display nor a sound card. CI
   runs it on every change and keeps the pictures, and the screenshots in the

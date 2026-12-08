@@ -34,6 +34,11 @@ void buzz(int hand, float strength, float hertz);
 // Where projects and user samples live. Ends with a slash.
 std::string dataDirectory();
 
+// Where they lived while the app was called Switch It Up, so they can be
+// moved over on the first start. Ends with a slash, or is empty when there
+// is nothing to move from.
+std::string oldDataDirectory();
+
 // True when the app has little memory to work with (Switch applet mode).
 bool limitedMemory();
 

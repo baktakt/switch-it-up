@@ -9,19 +9,19 @@
 - Wi-Fi on the console if you want sounds from the
   [sound library](https://github.com/baktakt/switch-it-up-sounds). Everything
   else works without a network.
-- `switch-it-up.nro`, from a release, from the latest green run of the
+- `sway.nro`, from a release, from the latest green run of the
   [build workflow](https://github.com/baktakt/switch-it-up/actions/workflows/build.yml)
-  (artifact `switch-it-up-nro`), or [built from source](../README.md#build-from-source).
+  (artifact `sway-nro`), or [built from source](../README.md#build-from-source).
 
 ## Copy the app to the SD card
 
 The file goes here:
 
 ```
-/switch/switch-it-up/switch-it-up.nro
+/switch/sway/sway.nro
 ```
 
-Create the `switch-it-up` folder inside `/switch` if it is not there. Any of
+Create the `sway` folder inside `/switch` if it is not there. Any of
 these ways works:
 
 - **Card reader.** Turn the console off, move the microSD card to a computer,
@@ -40,7 +40,7 @@ the place of a game:
 
 1. On the home screen, hold **R** and start any game. Keep R held until the
    Homebrew Menu opens.
-2. Pick **Switch It Up**.
+2. Pick **Sway**.
 
 Opening the Homebrew Menu from the Album works too. The app then runs in
 applet mode, says so when it starts, and keeps your own samples under 24 MB
@@ -58,14 +58,24 @@ The app keeps everything in its own folder:
 
 | Path | What it is |
 | --- | --- |
-| `/switch/switch-it-up/project.siu` | Your beat. Plain text, saved by itself a few seconds after a change and when you leave. |
-| `/switch/switch-it-up/samples/` | Your WAV files. The first 32, in alphabetical order, load onto banks c and d. |
-| `/switch/switch-it-up/settings.txt` | What you picked for yourself: the mascot, and the `motion` setting of the sway screen if you changed it. If the app ever had to enlarge its sound buffers, their size is here too. Plain text. Delete it and the app asks again. You can add the line `audio-output buffered` to it, see "The sound crackles" below, or `rumble off`, see "Sway" below. |
-| `/switch/switch-it-up/log.txt` | What the app did the last time it ran: how it started, what it loaded, how smoothly it drew. Attach it to bug reports. |
-| `/switch/switch-it-up/pad-sounds.txt` | Which sound you chose for which pad in the sound browser. Plain text. Delete it and all pads play their own sounds again. |
-| `/switch/switch-it-up/library/` | The sounds you tried from the sound library, and the list of what the library has. Safe to delete: the app downloads again what it needs. |
+| `/switch/sway/project.siu` | Your beat. Plain text, saved by itself a few seconds after a change and when you leave. |
+| `/switch/sway/samples/` | Your WAV files. The first 32, in alphabetical order, load onto banks c and d. |
+| `/switch/sway/settings.txt` | What you picked for yourself: the mascot, and the `motion` setting of the sway screen if you changed it. If the app ever had to enlarge its sound buffers, their size is here too. Plain text. Delete it and the app asks again. You can add the line `audio-output buffered` to it, see "The sound crackles" below, or `rumble off`, see "Sway" below. |
+| `/switch/sway/log.txt` | What the app did the last time it ran: how it started, what it loaded, how smoothly it drew. Attach it to bug reports. |
+| `/switch/sway/pad-sounds.txt` | Which sound you chose for which pad in the sound browser. Plain text. Delete it and all pads play their own sounds again. |
+| `/switch/sway/library/` | The sounds you tried from the sound library, and the list of what the library has. Safe to delete: the app downloads again what it needs. |
 
-To uninstall, delete the `switch-it-up` folder.
+To uninstall, delete the `sway` folder.
+
+### Coming from Switch It Up
+
+Sway used to be called Switch It Up and kept its files in
+`/switch/switch-it-up/`. Copy `sway.nro` to `/switch/sway/` as above and
+start it: on its first start it moves your beat, songs, samples, settings and
+library over to `/switch/sway/` by itself. A file that is already in the new
+folder is never overwritten. The old `switch-it-up.nro` stays where it was, so
+delete `/switch/switch-it-up/` afterwards or the Homebrew Menu shows the app
+twice. The log of that first start says how much was moved.
 
 ## Sounds from the library
 
@@ -82,7 +92,7 @@ console. The app does not go online at all until you open the sound browser,
 unless a sound you chose earlier has gone missing from the card.
 
 To have the sounds without Wi-Fi on the console, copy the `sounds` folder and
-`index.txt` of the library into `/switch/switch-it-up/library/` with a
+`index.txt` of the library into `/switch/sway/library/` with a
 computer. The browser then lists them as sounds that are on your card.
 
 ### Sounds from another library
@@ -93,7 +103,7 @@ explains the layout. To use another one, put its address in a text file
 called `sound-source.txt` next to the app:
 
 ```
-/switch/switch-it-up/sound-source.txt
+/switch/sway/sound-source.txt
 ```
 
 ```
@@ -172,18 +182,18 @@ how far you had to turn your wrist, and how the buzz feels. The lines of
 When you [report what you found](https://github.com/baktakt/switch-it-up/issues/new/choose),
 please include the console model (original, Lite or OLED), the firmware and
 Atmosphère versions, whether you played handheld or docked, and how you
-started the Homebrew Menu. Attach `/switch/switch-it-up/log.txt` from the SD
+started the Homebrew Menu. Attach `/switch/sway/log.txt` from the SD
 card as well. It is rewritten every time the app starts, so copy it right
 after the run you are reporting.
 
 ## When something goes wrong
 
 **The app is not in the Homebrew Menu.** Check the path and the spelling. The
-file must be called `switch-it-up.nro` and sit in a folder of the same name
+file must be called `sway.nro` and sit in a folder of the same name
 inside `/switch`.
 
 **The app closes right after it starts, or the screen stays black.** Look at
-`/switch/switch-it-up/log.txt` on the SD card. The last line says how far the
+`/switch/sway/log.txt` on the SD card. The last line says how far the
 app got. Please open an issue and attach the file.
 
 **The sound crackles, stutters or seems distorted.** The console is not
@@ -232,7 +242,7 @@ from the Album. Everything works, with less memory for your own samples.
 Start a game with R held for the full amount.
 
 **My samples do not show up.** They need to be WAV files (PCM or float, not
-compressed) directly inside `/switch/switch-it-up/samples/`, not in a
+compressed) directly inside `/switch/sway/samples/`, not in a
 subfolder. Only the first 32 are loaded. Look on banks c and d.
 
 **"could not reach the sound library".** The console is offline, the network

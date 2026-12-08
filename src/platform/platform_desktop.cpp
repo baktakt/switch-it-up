@@ -416,13 +416,11 @@ void buzz(int hand, float strength, float hertz) {
 #endif
 }
 
-std::string dataDirectory() {
-    if (const char* custom = std::getenv("SIU_DATA_DIR")) {
-        std::string path = custom;
-        if (!path.empty() && path.back() != '/') path += '/';
-        return path;
-    }
-    char* preferred = SDL_GetPrefPath("switch-it-up", "switch-it-up");
+namespace {
+
+// The folder the system keeps for an app's own files. SDL makes it if it is missing.
+std::string preferencePath(const char* app) {
+    char* preferred = SDL_GetPrefPath(app, app);
     if (!preferred) return "./";
     std::string path = preferred;
     SDL_free(preferred);
@@ -430,6 +428,23 @@ std::string dataDirectory() {
         if (c == '\\') c = '/';
     }
     return path;
+}
+
+}  // namespace
+
+std::string dataDirectory() {
+    if (const char* custom = std::getenv("SIU_DATA_DIR")) {
+        std::string path = custom;
+        if (!path.empty() && path.back() != '/') path += '/';
+        return path;
+    }
+    return preferencePath("sway");
+}
+
+std::string oldDataDirectory() {
+    if (std::getenv("SIU_DATA_DIR")) return "";
+    const std::string path = preferencePath("switch-it-up");
+    return path == "./" ? "" : path;
 }
 
 bool limitedMemory() { return false; }

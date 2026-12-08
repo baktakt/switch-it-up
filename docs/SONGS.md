@@ -20,7 +20,7 @@ MIDI file and, if you add a Claude API key, starts a new song from a sentence.
 | + | Play / stop |
 | B | Close |
 
-Songs go to `/switch/switch-it-up/songs/` on the SD card as `<name>.txt`.
+Songs go to `/switch/sway/songs/` on the SD card as `<name>.txt`.
 
 ### The file format
 
@@ -103,7 +103,7 @@ connection, and every request is billed to your own Anthropic account.
 1. Get an API key in the [Claude Console](https://platform.claude.com/) under
    API keys. The song starter uses Claude Opus 5.5 at medium effort; one song
    is one request of a few thousand tokens.
-2. On a computer, create `/switch/switch-it-up/keys.txt` on the SD card:
+2. On a computer, create `/switch/sway/keys.txt` on the SD card:
 
    ```
    switch-it-up keys 1
@@ -145,7 +145,7 @@ AI assistant on your phone or computer:
    Download the ones you like (downloads use your Splice credits) and save
    them under the names the prompt gives.
 3. Copy them into the song's own folder on the SD card,
-   `/switch/switch-it-up/samples/<song name>/`. The app makes the folder when
+   `/switch/sway/samples/<song name>/`. The app makes the folder when
    it writes the prompt, so every song keeps its own samples and nothing is
    overwritten. Start the app, open the song and press R (`use my samples`).
 

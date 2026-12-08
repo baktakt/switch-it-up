@@ -1,4 +1,4 @@
-# Contributing to Switch It Up
+# Contributing to Sway
 
 Thank you for wanting to help. This is a small hobby project, and every kind
 of contribution counts: a test on your console, a bug report, a better snare,
@@ -35,7 +35,7 @@ code with the keyboard and mouse standing in for buttons and touch.
 cmake --preset desktop
 cmake --build --preset desktop
 ctest --preset desktop
-./build/desktop/switch-it-up
+./build/desktop/sway
 ```
 
 The keys are listed in [docs/CONTROLS.md](docs/CONTROLS.md#desktop-build).
@@ -63,7 +63,7 @@ short and explains how the parts fit together.
 
    ```sh
    SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
-     ./build/desktop/switch-it-up --tour tour --data tour-data
+     ./build/desktop/sway --tour tour --data tour-data
    ```
 
    Start with an empty `tour-data` folder so the tour begins from the demo
@@ -130,7 +130,7 @@ computer on the same network:
 ```sh
 cmake --preset switch -DSIU_NXLINK=ON
 cmake --build --preset switch
-nxlink -s build/switch/switch-it-up.nro
+nxlink -s build/switch/sway.nro
 ```
 
 `nxlink` comes with devkitPro. Open the Homebrew Menu on the console and press
@@ -138,7 +138,7 @@ Y to make it wait for the upload. The computer and the console must be able to
 reach each other over the network. The option stays on in that build folder
 until you configure again with `-DSIU_NXLINK=OFF`.
 
-Without a network, read `/switch/switch-it-up/log.txt` on the SD card after a
+Without a network, read `/switch/sway/log.txt` on the SD card after a
 run. Add a `logLine` (`src/core/log.h`) where you need to see more, but never
 in code the audio thread runs. When the app crashes, Atmosphère writes a
 report to `/atmosphere/crash_reports/`.

@@ -14,7 +14,7 @@ else()
     set(SIU_PLATFORM_SOURCE ${PROJECT_SOURCE_DIR}/src/platform/platform_desktop.cpp)
 endif()
 
-add_executable(switch-it-up
+add_executable(sway
     app.cpp
     audio_output.cpp
     canvas.cpp
@@ -37,8 +37,8 @@ add_executable(switch-it-up
     top_bar.cpp
     ${SIU_PLATFORM_SOURCE}
 )
-target_compile_definitions(switch-it-up PRIVATE SIU_VERSION="${PROJECT_VERSION}")
-target_link_libraries(switch-it-up PRIVATE siu_core siu_options siu_fonts PkgConfig::SIU_SDL Threads::Threads)
+target_compile_definitions(sway PRIVATE SIU_VERSION="${PROJECT_VERSION}")
+target_link_libraries(sway PRIVATE siu_core siu_options siu_fonts PkgConfig::SIU_SDL Threads::Threads)
 
 # The sound browser downloads with libcurl. Without it the app still builds
 # and plays what is on the card.
@@ -47,8 +47,8 @@ if(SIU_NETWORK)
     pkg_check_modules(SIU_CURL QUIET IMPORTED_TARGET libcurl)
     if(SIU_CURL_FOUND)
         message(STATUS "libcurl ${SIU_CURL_VERSION} found: the app can download from the sound library")
-        target_compile_definitions(switch-it-up PRIVATE SIU_HAVE_CURL)
-        target_link_libraries(switch-it-up PRIVATE PkgConfig::SIU_CURL)
+        target_compile_definitions(sway PRIVATE SIU_HAVE_CURL)
+        target_link_libraries(sway PRIVATE PkgConfig::SIU_CURL)
     elseif(NINTENDO_SWITCH)
         message(FATAL_ERROR "libcurl not found: install switch-curl (dkp-pacman -S switch-curl) or pass -DSIU_NETWORK=OFF")
     else()
@@ -59,21 +59,21 @@ if(SIU_NETWORK)
         message(STATUS "")
     endif()
 endif()
-set_target_properties(switch-it-up PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+set_target_properties(sway PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
 if(NINTENDO_SWITCH)
     if(SIU_NXLINK)
-        target_compile_definitions(switch-it-up PRIVATE SIU_NXLINK)
+        target_compile_definitions(sway PRIVATE SIU_NXLINK)
     endif()
     nx_generate_nacp(
-        OUTPUT switch-it-up.nacp
-        NAME "Switch It Up"
+        OUTPUT sway.nacp
+        NAME "Sway"
         AUTHOR "baktakt and contributors"
         VERSION "${PROJECT_VERSION}"
     )
-    nx_create_nro(switch-it-up
-        OUTPUT ${CMAKE_BINARY_DIR}/switch-it-up.nro
-        NACP switch-it-up.nacp
+    nx_create_nro(sway
+        OUTPUT ${CMAKE_BINARY_DIR}/sway.nro
+        NACP sway.nacp
         ICON ${PROJECT_SOURCE_DIR}/assets/icon.jpg
     )
 endif()

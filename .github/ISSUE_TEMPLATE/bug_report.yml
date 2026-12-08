@@ -69,4 +69,4 @@ body:
     id: extra
     attributes:
       label: Log file and anything else
-      description: Please attach /switch/switch-it-up/log.txt from the SD card (copy it right after the run with the problem). A photo or video, the project file, or the newest file from /atmosphere/crash_reports/ after a crash help too.
+      description: Please attach /switch/sway/log.txt from the SD card (copy it right after the run with the problem). A photo or video, the project file, or the newest file from /atmosphere/crash_reports/ after a crash help too.

@@ -140,7 +140,7 @@ void HelpOverlay::draw(App& app) {
     const float left = kPanel.x + 40.0f;
     const float right = kPanel.x + 560.0f;
     canvas.text(Font::Label, kTextTitle, "how to play", left, kPanel.y + 40.0f, kInk);
-    canvas.text(Font::Label, kTextSmall, std::string("switch it up ") + app.version(), kPanel.right() - 40.0f,
+    canvas.text(Font::Label, kTextSmall, std::string("sway ") + app.version(), kPanel.right() - 40.0f,
                 kPanel.y + 40.0f, kInkSoft, AlignX::Right);
 
     const float captionY = kPanel.y + 86.0f;

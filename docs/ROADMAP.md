@@ -1,6 +1,6 @@
 # Roadmap
 
-Switch It Up wants to be a pocket groovebox you cannot put down: 16 pads, a
+Sway wants to be a pocket groovebox you cannot put down: 16 pads, a
 step sequencer and a sampler you can play on the couch, on a train, or docked
 on a TV with friends. A toy on the surface, deep enough underneath to finish a
 whole beat on the console.

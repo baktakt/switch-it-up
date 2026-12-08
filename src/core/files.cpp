@@ -10,6 +10,8 @@
 
 #ifdef _WIN32
 #include <direct.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace siu {
@@ -106,6 +108,45 @@ std::vector<std::string> listFiles(const std::string& directory, const std::stri
     std::sort(files.begin(), files.end(),
               [](const std::string& a, const std::string& b) { return lowered(a) < lowered(b); });
     return files;
+}
+
+int moveFolderContents(const std::string& from, const std::string& to, const std::string& keepExtension) {
+    if (from.empty() || to.empty() || !isDirectory(from)) return 0;
+    std::string source = from;
+    if (source.back() != '/') source += '/';
+    std::string target = to;
+    if (target.back() != '/') target += '/';
+    if (source == target || !makeDirectories(target.substr(0, target.size() - 1))) return 0;
+
+    // Collect the names first: renaming while the folder is being read can skip entries on some cards.
+    std::vector<std::string> names;
+    DIR* dir = opendir(source.c_str());
+    if (!dir) return 0;
+    while (const dirent* entry = readdir(dir)) {
+        const std::string name = entry->d_name;
+        if (name == "." || name == "..") continue;
+        names.push_back(name);
+    }
+    closedir(dir);
+
+    const std::string kept = lowered(keepExtension);
+    int moved = 0;
+    for (const std::string& name : names) {
+        if (!kept.empty() && name.size() > kept.size() && lowered(name.substr(name.size() - kept.size())) == kept) {
+            continue;
+        }
+        const std::string destination = target + name;
+        struct stat info;
+        if (stat(destination.c_str(), &info) == 0) continue;  // never overwrite
+        if (std::rename((source + name).c_str(), destination.c_str()) == 0) ++moved;
+    }
+
+#ifdef _WIN32
+    _rmdir(source.substr(0, source.size() - 1).c_str());
+#else
+    rmdir(source.substr(0, source.size() - 1).c_str());  // only succeeds when nothing was left behind
+#endif
+    return moved;
 }
 
 std::string fileStem(const std::string& path) {

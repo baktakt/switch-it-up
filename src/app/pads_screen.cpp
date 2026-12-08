@@ -198,7 +198,7 @@ void PadsScreen::draw(App& app) {
         canvas.text(Font::Label, kTextTitle, "no sounds here yet", cx, card.y + 48.0f, kInk, AlignX::Center);
         canvas.text(Font::Label, kTextBody, "hold a pad to pick a sound for it", cx, card.y + 100.0f, kInkSoft,
                     AlignX::Center);
-        canvas.text(Font::Label, kTextBody, "or put wav files in /switch/switch-it-up/samples", cx, card.y + 140.0f,
+        canvas.text(Font::Label, kTextBody, "or put wav files in /switch/sway/samples", cx, card.y + 140.0f,
                     kInkSoft, AlignX::Center);
     }
 }
