@@ -230,7 +230,7 @@ const char* petCallName(Pet pet) {
         case Pet::Dog:
         case Pet::Unset: break;
     }
-    return "pepper";
+    return "morris";
 }
 
 void drawMascot(Canvas& canvas, Pet pet, const MascotState& state, const MascotPose& pose, Color accent, float cx,

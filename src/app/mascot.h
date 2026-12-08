@@ -14,7 +14,7 @@ struct MascotPose {
     double time = 0.0;  // seconds, for moves that do not follow the beat
 };
 
-// What the mascot is called: pepper the dog, miso the cat, boomer the boombox.
+// What the mascot is called: morris the dog, miso the cat, boomer the boombox.
 const char* petCallName(Pet pet);
 
 // Draws the mascot centred on cx, cy. One pixel of its art covers `pixel`
