@@ -3,6 +3,7 @@
 #pragma once
 
 #include <array>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -18,7 +19,10 @@
 #include "app/theme.h"
 #include "core/audio_health.h"
 #include "core/engine.h"
+#include "core/keys.h"
 #include "core/settings.h"
+#include "core/song_starter.h"
+#include "core/songs.h"
 
 namespace siu {
 
@@ -66,6 +70,22 @@ enum : int {
     BrowserCategory,
     BrowserKeep,
     BrowserCancel,
+};
+}  // namespace Zone
+
+// So does the songs panel.
+namespace Zone {
+enum : int {
+    SongsRow = 120,  // index: the row, 0 is "save"
+    SongsPrompt,
+    SongsMake,
+    SongsMidi,
+    SongsPutBack,
+    SongsClose,
+    SongsMySamples,
+    SongsSamplePrompt,
+    SongsPromptBack,
+    HelpSongs,  // the songs button on the help panel
 };
 }  // namespace Zone
 
@@ -123,6 +143,7 @@ struct UiState {
 };
 
 class SoundBrowser;  // app/sound_browser.h
+class SongsPanel;    // app/songs_panel.h
 class TopBar;
 class PadsScreen;
 class SequencerScreen;
@@ -173,6 +194,35 @@ public:
     // Writes which sound the player chose for each pad to pad-sounds.txt.
     bool savePadSounds();
 
+    // ---- Songs ----------------------------------------------------------------
+    // The panel that saves, opens and exports songs and starts new ones.
+    void openSongsPanel();
+    bool songsPanelOpen() const;
+    // What keys.txt turned on. Without a Claude key the song starter is not shown.
+    const Keys& keys() const { return keys_; }
+    // The song the beat was last saved as, opened from or started as. Empty name: none yet.
+    const SongInfo& currentSong() const { return currentSong_; }
+    std::vector<std::string> songNames() const;
+    bool saveSong(const std::string& name);
+    bool loadSong(const std::string& name);
+    bool exportMidi();
+    // Replaces the beat with the song starter's plan, and the starter's pads with its sounds.
+    void startFromPlan(const StarterPlan& plan, const std::string& prompt);
+    // Puts WAV files named after parts ("kick.wav", "bass.wav", "chord.wav") from
+    // the samples folder on their pads. Returns how many went on.
+    int usePartSamples(bool announce);
+    // Writes songs/<name>.brief.md: what to ask Claude with Splice for this song.
+    bool writeSampleBrief();
+    std::string sampleBriefPath() const;
+    // Where this song's own samples go: samples/<song name>/, or samples/beat/ before it has a name.
+    std::string songFolderName() const;
+    std::string songSamplesDir() const;
+    // The request for samples to paste into an AI assistant, as the panel shows it.
+    std::string samplePromptText() const;
+    // Opening a song or starting one can be taken back once.
+    bool canPutBack() const { return !putBack_.empty(); }
+    void putBack();
+
     // ---- Shared state ---------------------------------------------------------
     Engine& engine() { return engine_; }
     SoundBank& sounds() { return sounds_; }
@@ -219,6 +269,8 @@ private:
     void updateDirectAudio();
     void logDirectAudio(const AudioOutput::DirectState& state);
     void saveSettingsFile();
+    void applyPadSources(const PadSources& wanted);
+    void rememberForPutBack();
 
     AppOptions options_;
     SDL_Window* window_ = nullptr;
@@ -241,6 +293,11 @@ private:
     // Sounds from the library and the card, and the panel that picks them.
     SoundLibrary library_;
     std::unique_ptr<SoundBrowser> soundBrowser_;
+    std::unique_ptr<SongsPanel> songsPanel_;
+    Keys keys_;
+    SongInfo currentSong_;
+    std::string songsDir_;
+    std::string putBack_;  // the song as it was before the last open or start, empty when there is nothing
     std::string padSoundsPath_;
     std::vector<int> restoreTickets_;  // saved pad sounds that are still loading after the start
     int restoreFailures_ = 0;

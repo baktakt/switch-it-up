@@ -46,6 +46,13 @@ instrument.
 - **Mixer.** A fader for every pad, plus faders for all the drums, the
   ambient machine, sway, the metronome and the main output. Pull the drone
   down under the beat, or the hats down under the kick, while it plays.
+- **Songs.** Save the beat as a song on the SD card, open it again, and
+  export it as a MIDI file to finish it in a DAW. ZL and + opens the list.
+- **Song starter (optional).** Type what you want to make today, such as "a
+  jazzy drum and bass track", and Claude writes a first beat into the pads
+  and the sequencer: tempo, key, drums, bass and chords. It stays hidden
+  until you put your own Claude API key in `keys.txt`. See
+  [songs and the song starter](docs/SONGS.md).
 - **The small things.** Tap tempo, metronome, undo, autosave, and a pixel
   mascot that nods and wags to your beat and puts on headphones to record.
   Dog person or cat person? The app asks on the first start.
@@ -90,7 +97,7 @@ test on hardware and help when something goes wrong.
 | ZR and right stick click | Pick your mascot | |
 | Left stick click | Tap the tempo | Metronome |
 | Right stick click | Pick another sound for the pad | Step through swing amounts |
-| + | Play / stop | Save |
+| + | Play / stop | Songs: save, open, export MIDI |
 | - | Pads, sequencer, drift, sway, mixer | Undo |
 | + and - held together | Exit | |
 

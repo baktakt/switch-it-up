@@ -223,6 +223,16 @@ constexpr int kCardCount = 3;
 
 }  // namespace
 
+const char* petCallName(Pet pet) {
+    switch (pet) {
+        case Pet::Cat: return "miso";
+        case Pet::Boombox: return "boomer";
+        case Pet::Dog:
+        case Pet::Unset: break;
+    }
+    return "morris";
+}
+
 void drawMascot(Canvas& canvas, Pet pet, const MascotState& state, const MascotPose& pose, Color accent, float cx,
                 float cy, float pixel) {
     const Painter paint = {canvas, accent, cx - 0.5f * kArtWidth * pixel, cy - 0.5f * kArtHeight * pixel, pixel};

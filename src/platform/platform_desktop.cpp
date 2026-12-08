@@ -27,6 +27,12 @@
 
 #include "core/pretend_renderer.h"
 
+#include <cstdio>
+#include <string>
+
+#if defined(__linux__) || defined(__APPLE__)
+#include <unistd.h>
+#endif
 #if defined(__linux__)
 #include <fcntl.h>
 #include <sys/wait.h>
@@ -539,6 +545,33 @@ int16_t* directAudioPiece() { return pretence.room() > 0 ? pretence.piece : null
 
 bool directAudioQueue() {
     ++pretence.queued;
+    return true;
+}
+
+// There is no system keyboard on a desktop. SIU_TEXT_INPUT answers every
+// question (for the tour and for scripts); otherwise the question goes to the
+// terminal the app was started from, when there is one.
+bool textInput(const char* guide, const std::string& initial, int maxLength, std::string& out) {
+    std::string line;
+    if (const char* given = std::getenv("SIU_TEXT_INPUT")) {
+        line = given;
+    } else {
+#if defined(__linux__) || defined(__APPLE__)
+        if (!isatty(STDIN_FILENO)) return false;
+        std::printf("%s%s%s: ", guide, initial.empty() ? "" : " was: ", initial.c_str());
+        std::fflush(stdout);
+        char buffer[1024];
+        if (!std::fgets(buffer, sizeof buffer, stdin)) return false;
+        line = buffer;
+        while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+#else
+        (void)guide;
+        (void)initial;
+        return false;
+#endif
+    }
+    if (line.size() > static_cast<size_t>(maxLength)) line.resize(static_cast<size_t>(maxLength));
+    out = line;
     return true;
 }
 

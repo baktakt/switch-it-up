@@ -49,6 +49,15 @@ round of testing on real consoles.
   ring notes of the scale, a reverb called haze, and a pond to play notes on
   by touch or with ZL and the buttons. Its settings are saved with the
   project. `siu-render --drift` renders it to a WAV file.
+- Songs panel (ZL and +): save the beat as a named song in
+  `/switch/switch-it-up/songs/`, open it again with its pad sounds, put back
+  the beat from before, and export the beat as a Standard MIDI File with a
+  track per pad, General MIDI drum notes and the tempo and swing.
+- Song starter, off unless `keys.txt` holds a Claude API key: a sentence goes
+  to the Claude API and a first beat comes back, with tempo, swing, key and
+  scale, two patterns of drums, bass, chords and a lead, and drums from the
+  sound library. An experimental `splice-token` lets Claude search Splice
+  for matching samples through the MCP connector.
 - Mixer screen (`mix` in the top bar): a fader for each pad of the bank,
   group faders for the drums, drift, the metronome and the main output, and
   meters. Faders glide, so moving one never clicks. Levels are saved with
