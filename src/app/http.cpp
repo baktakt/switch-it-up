@@ -58,7 +58,7 @@ bool httpGet(const std::string& url, size_t maxBytes, std::string& body, std::st
     transfer.cancel = &cancel;
 
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "switch-it-up/" SIU_VERSION);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "sway/" SIU_VERSION);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 4L);
 #if LIBCURL_VERSION_NUM >= 0x075500
@@ -121,7 +121,7 @@ bool httpPost(const std::string& url, const std::vector<std::string>& headers, c
     for (const std::string& header : headers) list = curl_slist_append(list, header.c_str());
 
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "switch-it-up/" SIU_VERSION);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "sway/" SIU_VERSION);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, list);
     curl_easy_setopt(curl, CURLOPT_POST, 1L);
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.data());

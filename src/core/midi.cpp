@@ -148,7 +148,7 @@ std::string buildMidi(const Engine& engine, const MidiPads& pads, const std::str
 
     std::vector<std::string> tracks;
     std::string conductor;
-    putText(conductor, 0x03, title.empty() ? "switch it up" : title);
+    putText(conductor, 0x03, title.empty() ? "sway" : title);
     const uint32_t microsPerQuarter = static_cast<uint32_t>(std::lround(60000000.0 / engine.tempo()));
     putVariable(conductor, 0);
     conductor += "\xFF\x51\x03";

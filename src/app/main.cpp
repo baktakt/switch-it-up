@@ -2,9 +2,9 @@
 //
 // On the Switch there are no arguments. On a desktop:
 //
-//   switch-it-up                      run the app in a window
-//   switch-it-up --data <dir>         keep the project and samples in <dir>
-//   switch-it-up --tour <dir>         play a scripted tour and save a picture of every screen
+//   sway                              run the app in a window
+//   sway --data <dir>                 keep the project and samples in <dir>
+//   sway --tour <dir>                 play a scripted tour and save a picture of every screen
 //
 // The tour needs no display or sound card when SDL_VIDEODRIVER=dummy is set,
 // which is how the automated checks look at the UI.

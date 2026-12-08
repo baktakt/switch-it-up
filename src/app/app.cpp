@@ -120,6 +120,9 @@ bool App::init(const AppOptions& options) {
 
     dataDir_ = options_.dataDir.empty() ? platform::dataDirectory() : options_.dataDir;
     if (!dataDir_.empty() && dataDir_.back() != '/') dataDir_ += '/';
+    // The app used to be called Switch It Up and kept its files under that name: bring them along.
+    const std::string oldDataDir = options_.dataDir.empty() ? platform::oldDataDirectory() : std::string();
+    const int movedFiles = moveFolderContents(oldDataDir, dataDir_, ".nro");
     projectPath_ = dataDir_ + "project.siu";
     settingsPath_ = dataDir_ + "settings.txt";
     songsDir_ = dataDir_ + "songs/";
@@ -128,7 +131,8 @@ bool App::init(const AppOptions& options) {
 
     // On a console the log file is the only way to see what went wrong.
     if (!options_.headless) logToFile(dataDir_ + "log.txt");
-    logLine("switch it up %s on %s%s", version(), platform::name(), platform::limitedMemory() ? ", applet mode" : "");
+    logLine("sway %s on %s%s", version(), platform::name(), platform::limitedMemory() ? ", applet mode" : "");
+    if (movedFiles > 0) logLine("moved %d files and folders over from %s", movedFiles, oldDataDir.c_str());
     if (!haveFolders) logLine("cannot create %s", samplesDir.c_str());
 
     Uint32 systems = SDL_INIT_VIDEO | SDL_INIT_TIMER;
@@ -148,10 +152,10 @@ bool App::init(const AppOptions& options) {
     }
 
 #ifdef __SWITCH__
-    window_ = SDL_CreateWindow("switch it up", 0, 0, static_cast<int>(theme::kScreenWidth),
+    window_ = SDL_CreateWindow("Sway", 0, 0, static_cast<int>(theme::kScreenWidth),
                                static_cast<int>(theme::kScreenHeight), 0);
 #else
-    window_ = SDL_CreateWindow("switch it up", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+    window_ = SDL_CreateWindow("Sway", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                static_cast<int>(theme::kScreenWidth), static_cast<int>(theme::kScreenHeight),
                                SDL_WINDOW_RESIZABLE);
 #endif

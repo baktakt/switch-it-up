@@ -1,6 +1,7 @@
 // Unit tests for everything that runs without a window or a console: the
 // audio engine, the file formats and the input handling. No test framework
 // needed: build the `siu-tests` target and run it, or use `ctest`.
+#include <sys/stat.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -4320,6 +4321,34 @@ void testFiles() {
     CHECK(text == "newer version\n");
     CHECK(!siu::fileExists(path + ".tmp"));
 
+    // The files of the app under its old name move to the new folder, the app itself and anything newer stay.
+    // A fresh place every run: an earlier run of the tests may have left its folders behind.
+    const std::string card =
+        root + "/card-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const std::string oldFolder = card + "/switch/switch-it-up";
+    const std::string newFolder = card + "/switch/sway/";
+    CHECK(siu::makeDirectories(oldFolder + "/samples"));
+    CHECK(siu::writeTextFile(oldFolder + "/project.siu", "my beat\n"));
+    CHECK(siu::writeTextFile(oldFolder + "/samples/kick.txt", "a kick\n"));
+    CHECK(siu::writeTextFile(oldFolder + "/switch-it-up.NRO", "the app\n"));
+    CHECK(siu::writeTextFile(oldFolder + "/settings.txt", "old settings\n"));
+    CHECK(siu::makeDirectories(newFolder + "songs"));
+    CHECK(siu::writeTextFile(newFolder + "settings.txt", "new settings\n"));
+    CHECK_EQ(siu::moveFolderContents(oldFolder, newFolder, ".nro"), 2);
+    CHECK(siu::readTextFile(newFolder + "project.siu", text) && text == "my beat\n");
+    CHECK(siu::readTextFile(newFolder + "samples/kick.txt", text) && text == "a kick\n");
+    CHECK(siu::readTextFile(newFolder + "settings.txt", text) && text == "new settings\n");
+    CHECK(siu::fileExists(oldFolder + "/switch-it-up.NRO"));
+    CHECK(!siu::fileExists(newFolder + "switch-it-up.NRO"));
+    CHECK_EQ(siu::moveFolderContents(oldFolder, newFolder, ".nro"), 0);  // a second start moves nothing
+    // Once only the app's own leftovers are gone, the old folder goes too.
+    CHECK(std::remove((oldFolder + "/switch-it-up.NRO").c_str()) == 0);
+    CHECK(std::remove((oldFolder + "/settings.txt").c_str()) == 0);
+    CHECK_EQ(siu::moveFolderContents(oldFolder, newFolder, ".nro"), 0);
+    struct stat gone;
+    CHECK(stat(oldFolder.c_str(), &gone) != 0);
+    CHECK_EQ(siu::moveFolderContents(card + "/nowhere", newFolder, ".nro"), 0);
+
     const float audio[4] = {0.0f, 0.5f, -0.5f, 0.0f};
     CHECK(siu::saveWav16(nested + "/Snare.WAV", audio, 4, 1, 48000));
     CHECK(siu::saveWav16(nested + "/kick.wav", audio, 4, 1, 48000));
@@ -5104,8 +5133,8 @@ void testPartSamples() {
     engine->drift().setKey(5);
     engine->drift().setScale(2);
     const std::string brief = siu::sampleBrief(*engine, "night bus", "a jazzy drum and bass track",
-                                               "/switch/switch-it-up/samples/night bus/");
-    CHECK(brief.find("/switch/switch-it-up/samples/night bus/") != std::string::npos);
+                                               "/switch/sway/samples/night bus/");
+    CHECK(brief.find("/switch/sway/samples/night bus/") != std::string::npos);
     CHECK(brief.find(siu::samplePrompt(*engine, "night bus", "a jazzy drum and bass track")) != std::string::npos);
     CHECK(brief.rfind("# Sample brief: night bus\n", 0) == 0);
     CHECK(brief.find("172 BPM in F dorian") != std::string::npos);

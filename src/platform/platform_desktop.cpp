@@ -416,13 +416,11 @@ void buzz(int hand, float strength, float hertz) {
 #endif
 }
 
-std::string dataDirectory() {
-    if (const char* custom = std::getenv("SIU_DATA_DIR")) {
-        std::string path = custom;
-        if (!path.empty() && path.back() != '/') path += '/';
-        return path;
-    }
-    char* preferred = SDL_GetPrefPath("switch-it-up", "switch-it-up");
+namespace {
+
+// The folder the system keeps for an app's own files. SDL makes it if it is missing.
+std::string preferencePath(const char* app) {
+    char* preferred = SDL_GetPrefPath(app, app);
     if (!preferred) return "./";
     std::string path = preferred;
     SDL_free(preferred);
@@ -430,6 +428,27 @@ std::string dataDirectory() {
         if (c == '\\') c = '/';
     }
     return path;
+}
+
+}  // namespace
+
+std::string dataDirectory() {
+    if (const char* custom = std::getenv("SIU_DATA_DIR")) {
+        std::string path = custom;
+        if (!path.empty() && path.back() != '/') path += '/';
+        return path;
+    }
+    return preferencePath("sway");
+}
+
+std::string oldDataDirectory() {
+    if (std::getenv("SIU_DATA_DIR")) return "";
+    // Worked out from the new folder rather than asked of SDL, which would make the old folder again.
+    std::string path = preferencePath("sway");
+    const std::string tail = "sway/sway/";
+    if (path.size() < tail.size() || path.compare(path.size() - tail.size(), tail.size(), tail) != 0) return "";
+    path.resize(path.size() - tail.size());
+    return path + "switch-it-up/switch-it-up/";
 }
 
 bool limitedMemory() { return false; }

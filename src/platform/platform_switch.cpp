@@ -318,7 +318,9 @@ void buzz(int hand, float strength, float hertz) {
     target.active = true;
 }
 
-std::string dataDirectory() { return "sdmc:/switch/switch-it-up/"; }
+std::string dataDirectory() { return "sdmc:/switch/sway/"; }
+
+std::string oldDataDirectory() { return "sdmc:/switch/switch-it-up/"; }
 
 bool limitedMemory() {
     // Started from the album or another applet, homebrew only gets a small slice of memory.

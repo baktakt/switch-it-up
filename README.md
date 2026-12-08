@@ -1,4 +1,4 @@
-# Switch It Up
+# Sway
 
 A pocket groovebox for Nintendo Switch homebrew. Sixteen pads, a step sequencer
 and your own samples, in an app that looks like a toy and works like an
@@ -74,15 +74,18 @@ swinging detached Joy-Cons.
 You need a console that already runs homebrew through the Homebrew Menu.
 Setting that up is outside the scope of this project.
 
-1. Get `switch-it-up.nro`. Until the first release is published, take it from
+1. Get `sway.nro`. Until the first release is published, take it from
    the latest green run of the [build workflow](https://github.com/baktakt/switch-it-up/actions/workflows/build.yml)
-   (artifact `switch-it-up-nro`, you need to be signed in to GitHub), or
+   (artifact `sway-nro`, you need to be signed in to GitHub), or
    [build it yourself](#build-from-source).
-2. Copy it to `/switch/switch-it-up/switch-it-up.nro` on the SD card.
+2. Copy it to `/switch/sway/sway.nro` on the SD card. If you had the app
+   when it was called Switch It Up, your beats and samples move over from
+   `/switch/switch-it-up/` by themselves on the first start (see the
+   [install guide](docs/INSTALL.md#coming-from-switch-it-up)).
 3. Open the Homebrew Menu **by holding R while you start any game**. That gives
    the app the full memory of the console. Opened from the Album it still
    runs, with less room for your own samples.
-4. Start **Switch It Up**. It boots straight into a kit that plays.
+4. Start **Sway**. It boots straight into a kit that plays.
 
 The [install guide](docs/INSTALL.md) has the details, a checklist for a first
 test on hardware and help when something goes wrong.
@@ -121,7 +124,7 @@ including the keyboard layout of the desktop build. On the console, touch the
 
 ## Your own samples
 
-Put WAV files in `/switch/switch-it-up/samples/` on the SD card. The app
+Put WAV files in `/switch/sway/samples/` on the SD card. The app
 creates the folder the first time it runs.
 
 - The first 32 files, in alphabetical order, land on the pads of banks c and d.
@@ -146,7 +149,7 @@ browser only opens when the finger stays.
 - `keep` (or X) keeps it. `cancel` (or B) puts the old sound back.
 
 A sound is downloaded the first time you try it, so the console has to be
-online for that. It is then kept in `/switch/switch-it-up/library/` and works
+online for that. It is then kept in `/switch/sway/library/` and works
 without a network. A dot marks the sounds that are on your card, a ring the
 ones that are still online only. What you chose comes back the next time the
 app starts.
@@ -171,7 +174,7 @@ the desktop, which is where most development happens.
 cmake --preset desktop
 cmake --build --preset desktop
 ctest --preset desktop
-./build/desktop/switch-it-up
+./build/desktop/sway
 ```
 
 libcurl is what downloads from the sound library. Without it the desktop
@@ -197,7 +200,7 @@ docker run --rm -v "$PWD":/src -w /src devkitpro/devkita64 \
   sh -c "cmake --preset switch && cmake --build --preset switch"
 ```
 
-The result is `build/switch/switch-it-up.nro`.
+The result is `build/switch/sway.nro`.
 
 ### Switch, with devkitPro installed
 
@@ -248,7 +251,7 @@ listed in the credits of that repository.
 
 ## Disclaimer
 
-Switch It Up is an independent, non-commercial homebrew project. It is not
+Sway is an independent, non-commercial homebrew project. It is not
 affiliated with, endorsed by or sponsored by Nintendo. Nintendo Switch is a
 trademark of Nintendo. The project contains no Nintendo code or assets, and it
 does not help with piracy in any way.

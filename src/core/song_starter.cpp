@@ -371,7 +371,7 @@ std::string samplePrompt(const Engine& engine, const std::string& songName, cons
     key[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(key[0])));  // "F#", as musicians write it
 
     std::string text =
-        "I'm making a song called \"" + title + "\" on Switch It Up, a small groovebox on the Nintendo Switch.";
+        "I'm making a song called \"" + title + "\" on Sway, a small groovebox on the Nintendo Switch.";
     if (!prompt.empty()) text += " The idea: " + prompt + ".";
     text += " It runs at " + std::to_string(tempo) + " BPM in " + key + " " + drift::scale(drift.scale()).name;
     text += swing > 50 ? ", with " + std::to_string(swing) + "% swing.\n\n" : ".\n\n";

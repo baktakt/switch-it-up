@@ -60,4 +60,4 @@ body:
     id: log
     attributes:
       label: Log file
-      description: Please attach or paste /switch/switch-it-up/log.txt from the SD card. It shows how long the app took to start and how smoothly it drew.
+      description: Please attach or paste /switch/sway/log.txt from the SD card. It shows how long the app took to start and how smoothly it drew.

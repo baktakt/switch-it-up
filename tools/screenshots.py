@@ -4,7 +4,7 @@
 Runs the scripted tour of the desktop build without a window and converts the
 pictures the README uses to PNG.
 
-    python3 tools/screenshots.py [path/to/switch-it-up]
+    python3 tools/screenshots.py [path/to/sway]
 
 Needs Pillow (pip install pillow) and a desktop build (cmake --preset desktop).
 """
@@ -37,7 +37,7 @@ PICTURES = {
 
 
 def main():
-    binary = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build" / "desktop" / "switch-it-up"
+    binary = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build" / "desktop" / "sway"
     if not binary.exists():
         sys.exit(f"{binary} not found. Build the desktop version first: cmake --preset desktop")
 

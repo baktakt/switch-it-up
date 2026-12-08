@@ -1,6 +1,6 @@
 # Design guide
 
-Switch It Up should look and sound like a bright toy with a grown-up engine
+Sway should look and sound like a bright toy with a grown-up engine
 underneath. This page keeps new screens, sounds and words in the same family.
 The values live in [`src/app/theme.h`](../src/app/theme.h).
 
@@ -74,7 +74,7 @@ is the face of the project.
 - Say what happens, not how it is built: "hold to record your hits", not
   "record arm modifier".
 - Empty states are friendly and tell you what to do next: "no sounds here
-  yet. put wav files in /switch/switch-it-up/samples".
+  yet. put wav files in /switch/sway/samples".
 - Messages that report a problem say what you can do about it.
 
 ## Sound

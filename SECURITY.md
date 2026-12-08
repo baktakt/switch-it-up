@@ -1,6 +1,6 @@
 # Security
 
-Switch It Up reads files that people share with each other: WAV samples and
+Sway reads files that people share with each other: WAV samples and
 project files. A file must never be able to crash the app, read or write
 memory it should not, or reach outside the app's own folder on the SD card.
 If you find a way to do any of that, please treat it as a security issue.

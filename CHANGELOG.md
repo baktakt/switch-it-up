@@ -1,6 +1,6 @@
 # Changelog
 
-Notable changes to Switch It Up. The format follows
+Notable changes to Sway. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
@@ -8,6 +8,14 @@ Notable changes to Switch It Up. The format follows
 
 The first playable slice. It will become 0.1.0 once it has been through a
 round of testing on real consoles.
+
+### Changed
+
+- The app is now called Sway. It lives in `/switch/sway/` and its file is
+  `sway.nro`. On its first start it moves everything from the old
+  `/switch/switch-it-up/` folder over, without overwriting anything that is
+  already there. The text files keep their `switch-it-up` first lines, so
+  projects, songs and settings from before open as they did.
 
 ### Added
 
@@ -19,7 +27,7 @@ round of testing on real consoles.
   pattern changes on the bar line, steps painted by touch.
 - Live recording with quantise, erase by pad, one level of undo.
 - Two built-in kits with 32 sounds, synthesised when the app starts.
-- Loading of up to 32 WAV files from `/switch/switch-it-up/samples/`.
+- Loading of up to 32 WAV files from `/switch/sway/samples/`.
 - Sound browser: hold a pad, or press the right stick in, to put another
   sound on it. It lists the free sounds of the
   [sound library](https://github.com/baktakt/switch-it-up-sounds) by kind,
@@ -50,7 +58,7 @@ round of testing on real consoles.
   by touch or with ZL and the buttons. Its settings are saved with the
   project. `siu-render --drift` renders it to a WAV file.
 - Songs panel (ZL and +): save the beat as a named song in
-  `/switch/switch-it-up/songs/`, open it again with its pad sounds, put back
+  `/switch/sway/songs/`, open it again with its pad sounds, put back
   the beat from before, and export the beat as a Standard MIDI File with a
   track per pad, General MIDI drum notes and the tempo and swing.
 - Song starter, off unless `keys.txt` holds a Claude API key: a sentence goes
