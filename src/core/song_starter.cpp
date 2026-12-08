@@ -1,6 +1,7 @@
 #include "core/song_starter.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 
@@ -295,6 +296,111 @@ bool parseStarterResponse(const std::string& body, int httpStatus, StarterPlan& 
         if (!out.name.empty()) plan.splice.push_back(out);
     }
     return true;
+}
+
+std::string partForSampleFile(const std::string& fileName) {
+    // "Open_Hat.WAV" is the open hat, "chords.wav" the chords.
+    std::string stem = fileName;
+    const size_t dot = stem.find_last_of('.');
+    if (dot == std::string::npos) return "";
+    std::string extension = stem.substr(dot);
+    for (char& c : extension) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (extension != ".wav") return "";
+    stem.erase(dot);
+    std::string name;
+    for (char c : stem) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        name += (c == '_' || c == '-') ? ' ' : c;
+    }
+    if (name == "chord" || name == "chords") return "chord";
+    if (name == "openhat") return "open hat";
+    if (name.size() > 1 && name.back() == 's' && findPart(name.substr(0, name.size() - 1))) name.pop_back();
+    const Part* part = findPart(name);
+    return part && std::strncmp(part->name, "chord ", 6) != 0 ? part->name : "";
+}
+
+std::vector<PartSample> matchPartSamples(const std::vector<std::string>& fileNames) {
+    std::vector<PartSample> matches;
+    for (const std::string& file : fileNames) {
+        const std::string part = partForSampleFile(file);
+        if (part.empty()) continue;
+        if (part == "chord") {
+            // One chord instrument rooted on C on all three voices: each voice moves to where its kit note was.
+            for (const char* voice : {"chord low", "chord mid", "chord high"}) {
+                const Part* known = findPart(voice);
+                matches.push_back({known->pad, file, known->baseNote - 48});
+            }
+            continue;
+        }
+        const Part* known = findPart(part);
+        // A C anywhere: the bass and the lead keep their octave, the octave of the sample decides.
+        matches.push_back({known->pad, file, known->baseNote < 0 ? 0 : (known->baseNote % 12)});
+    }
+    return matches;
+}
+
+std::vector<std::string> partsInUse(const Engine& engine) {
+    std::vector<std::string> parts;
+    bool chords = false;
+    for (const Part& part : kParts) {
+        bool used = false;
+        for (int pattern = 0; pattern < kNumPatterns && !used; ++pattern) {
+            for (int step = 0; step < kNumSteps && !used; ++step) used = engine.step(pattern, part.pad, step).on();
+        }
+        if (!used) continue;
+        if (std::strncmp(part.name, "chord ", 6) == 0) {
+            if (!chords) parts.push_back("chord");
+            chords = true;
+        } else {
+            parts.push_back(part.name);
+        }
+    }
+    return parts;
+}
+
+std::string sampleBrief(const Engine& engine, const std::string& songName, const std::string& prompt) {
+    std::vector<std::string> parts = partsInUse(engine);
+    if (parts.empty()) parts = {"kick", "snare", "hat", "bass"};
+    const Drift& drift = engine.drift();
+    const std::string title = songName.empty() ? "my beat" : songName;
+    const int tempo = static_cast<int>(std::lround(engine.tempo()));
+    const int swing = static_cast<int>(std::lround(engine.swing() * 100.0f));
+
+    std::string text = "# Sample brief: " + title + "\n\n";
+    text +=
+        "Paste everything between the lines into Claude with the Splice connector turned on. Download the "
+        "samples you like, save them under the names Claude gives, and copy them to "
+        "`/switch/switch-it-up/samples/` on the SD card. Then open songs in the app (ZL and +) and press R: "
+        "\"use my samples\" puts each one on its pad.\n\n---\n\n";
+    text += "I'm making a song called \"" + title + "\" on Switch It Up, a small groovebox on the Nintendo Switch.";
+    if (!prompt.empty()) text += " The idea: " + prompt + ".";
+    std::string key = drift::keyName(drift.key());
+    key[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(key[0])));  // "F#", as musicians write it
+    text += " It runs at " + std::to_string(tempo) + " BPM in " + key + " " +
+            drift::scale(drift.scale()).name;
+    text += swing > 50 ? ", with " + std::to_string(swing) + "% swing.\n\n" : ".\n\n";
+    text +=
+        "Please search Splice for one-shot samples (a single hit or a single note, not loops) for these parts. "
+        "Each plays on a pad of the groovebox:\n\n";
+    std::string files;
+    for (const std::string& part : parts) {
+        text += "- " + part;
+        if (part == "bass")
+            text += ": one sustained bass note, rooted on C. The groovebox plays the bass line by pitching it";
+        if (part == "lead") text += ": one note of a lead or melody instrument, rooted on C";
+        if (part == "chord") {
+            text +=
+                ": one note of a chord instrument such as a Rhodes, piano or pad, rooted on C. The groovebox "
+                "plays it three times at once to make the chords";
+        }
+        text += "\n";
+        files += (files.empty() ? "" : ", ") + part + ".wav";
+    }
+    text +=
+        "\nFor each part, give me two or three choices with their Splice links and say which one fits this song "
+        "best. Then tell me to save my picks as WAV files with these names: " +
+        files + ". Keep each one under 20 seconds.\n\n---\n";
+    return text;
 }
 
 void applyStarterPlan(Engine& engine, const StarterPlan& plan) {

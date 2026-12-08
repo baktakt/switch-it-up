@@ -82,6 +82,7 @@ enum : int {
     SongsMidi,
     SongsPutBack,
     SongsClose,
+    SongsMySamples,
     HelpSongs,  // the songs button on the help panel
 };
 }  // namespace Zone
@@ -205,6 +206,12 @@ public:
     bool exportMidi();
     // Replaces the beat with the song starter's plan, and the starter's pads with its sounds.
     void startFromPlan(const StarterPlan& plan, const std::string& prompt);
+    // Puts WAV files named after parts ("kick.wav", "bass.wav", "chord.wav") from
+    // the samples folder on their pads. Returns how many went on.
+    int usePartSamples(bool announce);
+    // Writes songs/<name>.brief.md: what to ask Claude with Splice for this song.
+    bool writeSampleBrief();
+    std::string sampleBriefPath() const;
     // Opening a song or starting one can be taken back once.
     bool canPutBack() const { return !putBack_.empty(); }
     void putBack();

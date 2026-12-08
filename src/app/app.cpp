@@ -1132,6 +1132,7 @@ bool App::saveSong(const std::string& rawName) {
     }
     currentSong_ = info;
     saveProject(false);
+    writeSampleBrief();
     toast("saved as " + name);
     return true;
 }
@@ -1194,15 +1195,76 @@ void App::startFromPlan(const StarterPlan& plan, const std::string& prompt) {
         source.path = sound.path;
     }
     applyPadSources(sources);
+    usePartSamples(false);  // your own samples named after parts win over the library
 
     currentSong_ = SongInfo{};
     currentSong_.name = tidySongName(plan.name);
     currentSong_.prompt = prompt;
     undo_.valid = false;
     saveProject(false);
+    writeSampleBrief();
     logLine("song starter: %s, %d hits, %d library sounds, %d splice ideas", currentSong_.name.c_str(),
             static_cast<int>(plan.hits.size()), static_cast<int>(plan.sounds.size()),
             static_cast<int>(plan.splice.size()));
+}
+
+int App::usePartSamples(bool announce) {
+    std::vector<std::string> files;
+    for (const std::string& path : listWavFiles(library_.samplesDir())) {
+        const std::string name = path.substr(path.find_last_of('/') + 1);
+        if (isSafeCardName(name)) files.push_back(name);
+    }
+    PadSources sources = sounds_.sources();
+    int placed = 0;
+    for (const PartSample& match : matchPartSamples(files)) {
+        PadSource source;
+        source.kind = PadSourceKind::Card;
+        source.path = match.file;
+        PadSource& current = sources[static_cast<size_t>(match.pad)];
+        if (current == source) continue;  // already there, and its notes already moved
+        current = source;
+        ++placed;
+        if (match.transpose == 0) continue;
+        // The steps were written for the kit's note on this pad: move them to a sample rooted on C.
+        for (int pattern = 0; pattern < kNumPatterns; ++pattern) {
+            for (int index = 0; index < kNumSteps; ++index) {
+                Step step = engine_.step(pattern, match.pad, index);
+                if (!step.on()) continue;
+                int pitch = step.pitch + match.transpose;
+                while (pitch > kMaxStepPitch) pitch -= 12;
+                while (pitch < -kMaxStepPitch) pitch += 12;
+                step.pitch = static_cast<int8_t>(pitch);
+                engine_.setStep(pattern, match.pad, index, step);
+            }
+        }
+    }
+    if (placed > 0) {
+        applyPadSources(sources);
+        logLine("%d samples named after parts went on their pads", placed);
+    }
+    if (announce) {
+        if (placed > 0) {
+            toast(placed == 1 ? "1 of your samples is on its pad"
+                              : std::to_string(placed) + " of your samples are on their pads");
+        } else if (files.empty() || matchPartSamples(files).empty()) {
+            toast("no samples named kick.wav, bass.wav and so on in the samples folder", 3.5f);
+        } else {
+            toast("your samples are already on their pads");
+        }
+    }
+    return placed;
+}
+
+std::string App::sampleBriefPath() const {
+    return songsDir_ + (currentSong_.name.empty() ? std::string("beat") : currentSong_.name) + ".brief.md";
+}
+
+bool App::writeSampleBrief() {
+    if (options_.headless && currentSong_.name.empty()) return true;
+    const bool ok = makeDirectories(songsDir_.substr(0, songsDir_.size() - 1)) &&
+                    writeTextFile(sampleBriefPath(), sampleBrief(engine_, currentSong_.name, currentSong_.prompt));
+    if (!ok) logLine("could not write %s", sampleBriefPath().c_str());
+    return ok;
 }
 
 void App::rememberForPutBack() { putBack_ = serializeSong(engine_, sounds_.sources(), currentSong_); }
@@ -1380,7 +1442,9 @@ void App::drawToast() {
     if (ui.toastTime <= 0.0f || ui.toastText.empty()) return;
     const float alpha = std::min(1.0f, ui.toastTime / 0.25f);
     const float width = canvas_.textWidth(Font::Label, theme::kTextBody, ui.toastText) + 56.0f;
-    const Rect pill = {(theme::kScreenWidth - width) * 0.5f, 624.0f, width, 52.0f};
+    // Over the songs panel the toast sits just above its buttons.
+    const float top = songsPanelOpen() ? 560.0f : 624.0f;
+    const Rect pill = {(theme::kScreenWidth - width) * 0.5f, top, width, 52.0f};
     canvas_.roundRect(pill, 26.0f, theme::kInk.withAlpha(static_cast<uint8_t>(alpha * 235.0f)));
     canvas_.text(Font::Label, theme::kTextBody, ui.toastText, pill.centerX(), pill.centerY(),
                  theme::kPaper.withAlpha(static_cast<uint8_t>(alpha * 255.0f)), AlignX::Center, AlignY::Middle);
@@ -1691,6 +1755,8 @@ void App::runTour() {
     songsPanel_->showPlan(*this, plan, "a jazzy drum and bass track for the night bus home");
     advance(20, idle);
     shot("21-song-starter");
+    press(Button::R);  // use my samples: kick.wav and the like, when the tour's samples folder has them
+    advance(10, idle);
     press(Button::B);
     running_ = false;
 }

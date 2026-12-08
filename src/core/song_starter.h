@@ -82,6 +82,33 @@ std::string starterRequestBody(const StarterRequest& request);
 // read: the API's own error, a refusal, or an answer that is not a plan.
 bool parseStarterResponse(const std::string& body, int httpStatus, StarterPlan& plan, std::string& error);
 
+// ---------------------------------------------------------------------------
+// Your own samples for the parts, for example from Splice
+//
+// A WAV file in the samples folder named after a part ("kick.wav",
+// "open hat.wav", "bass.wav") goes on that part's pad. Tonal samples should
+// be one note rooted on C: the sequencer plays the melody by pitching it.
+// "chord.wav" goes on all three chord pads.
+// ---------------------------------------------------------------------------
+
+struct PartSample {
+    int pad = 0;
+    std::string file;   // the name in the samples folder
+    int transpose = 0;  // semitones to add to the pad's steps, so a sample rooted on C plays the written notes
+};
+
+// The part a file in the samples folder is named after, or empty.
+std::string partForSampleFile(const std::string& fileName);
+// Which of these files go on which pads.
+std::vector<PartSample> matchPartSamples(const std::vector<std::string>& fileNames);
+
+// The parts the beat uses: the song starter's pads that have notes.
+std::vector<std::string> partsInUse(const Engine& engine);
+
+// A request to paste into Claude with the Splice connector on: what the song
+// is, which samples to look for, and the file names to save them as. Markdown.
+std::string sampleBrief(const Engine& engine, const std::string& songName, const std::string& prompt);
+
 // Puts the plan into the engine: tempo, swing, the drone's key and scale and
 // patterns 1 and 2. Every other pattern is cleared. Sounds are up to the app.
 void applyStarterPlan(Engine& engine, const StarterPlan& plan);

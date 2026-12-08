@@ -5065,6 +5065,48 @@ void testSongStarterAnswer() {
     CHECK(!siu::parseStarterResponse(starterAnswer(R"({"parts":[]})"), 200, result, error));
 }
 
+void testPartSamples() {
+    CHECK(siu::partForSampleFile("kick.wav") == "kick");
+    CHECK(siu::partForSampleFile("Open_Hat.WAV") == "open hat");
+    CHECK(siu::partForSampleFile("openhat.wav") == "open hat");
+    CHECK(siu::partForSampleFile("Chords.wav") == "chord");
+    CHECK(siu::partForSampleFile("snares.wav") == "snare");
+    CHECK(siu::partForSampleFile("chord low.wav").empty());  // the voices come from chord.wav together
+    CHECK(siu::partForSampleFile("kick.mp3").empty());
+    CHECK(siu::partForSampleFile("my kick.wav").empty());
+
+    const std::vector<siu::PartSample> matches = siu::matchPartSamples({"bass.wav", "chord.wav", "fx.wav", "Kick.wav"});
+    CHECK_EQ(matches.size(), 5);
+    if (matches.size() == 5) {
+        CHECK_EQ(matches[0].pad, 12);
+        CHECK_EQ(matches[0].transpose, 0);
+        CHECK_EQ(matches[1].pad, 28);
+        CHECK_EQ(matches[2].pad, 29);
+        CHECK_EQ(matches[2].transpose, 3);  // the eb pad, on a sample rooted on c
+        CHECK_EQ(matches[3].transpose, 7);
+        CHECK(matches[4].file == "Kick.wav");
+    }
+
+    auto engine = std::make_unique<Engine>();
+    for (int pattern = 0; pattern < siu::kNumPatterns; ++pattern) engine->clearPattern(pattern);
+    engine->setStep(0, 0, 0, hit());
+    engine->setStep(1, 29, 3, hit());
+    engine->setStep(1, 30, 3, hit());
+    engine->setStep(0, 12, 2, hit());
+    const std::vector<std::string> parts = siu::partsInUse(*engine);
+    CHECK((parts == std::vector<std::string>{"kick", "bass", "chord"}));
+
+    engine->setTempo(172.0f);
+    engine->drift().setKey(5);
+    engine->drift().setScale(2);
+    const std::string brief = siu::sampleBrief(*engine, "night bus", "a jazzy drum and bass track");
+    CHECK(brief.rfind("# Sample brief: night bus\n", 0) == 0);
+    CHECK(brief.find("172 BPM in F dorian") != std::string::npos);
+    CHECK(brief.find("a jazzy drum and bass track") != std::string::npos);
+    CHECK(brief.find("kick.wav, bass.wav, chord.wav") != std::string::npos);
+    CHECK(brief.find("rooted on C") != std::string::npos);
+}
+
 struct TestCase {
     const char* name;
     void (*run)();
@@ -5149,6 +5191,7 @@ const TestCase kTests[] = {
     {"midi export", testMidiExport},
     {"song starter request", testSongStarterRequest},
     {"song starter answer", testSongStarterAnswer},
+    {"samples named after parts", testPartSamples},
 };
 
 }  // namespace

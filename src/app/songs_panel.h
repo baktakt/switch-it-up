@@ -64,6 +64,7 @@ public:
     static Rect midiRect();
     static Rect putBackRect();
     static Rect closeRect();
+    static Rect mySamplesRect();
 
 private:
     void refresh(App& app);

@@ -24,7 +24,7 @@ constexpr float kDividerY = kPanel.y + 88.0f;
 // The song starter on the left, when there is one.
 constexpr Rect kPrompt = {kLeft, 170.0f, 500.0f, 118.0f};
 constexpr Rect kMake = {kLeft, 304.0f, 180.0f, 60.0f};
-constexpr float kPlanTop = 400.0f;
+constexpr float kPlanTop = 388.0f;
 
 // The songs on the right, or across the panel without the starter.
 constexpr float kListLeftWithStarter = 636.0f;
@@ -36,6 +36,7 @@ constexpr int kVisibleRows = 7;
 constexpr Rect kMidi = {kLeft, 614.0f, 200.0f, 62.0f};
 constexpr Rect kPutBack = {316.0f, 614.0f, 180.0f, 62.0f};
 constexpr Rect kClose = {1004.0f, 614.0f, 180.0f, 62.0f};
+constexpr Rect kMySamples = {636.0f, 614.0f, 270.0f, 62.0f};
 
 constexpr size_t kMaxAnswerBytes = 512 * 1024;
 constexpr long kTimeoutSeconds = 240;  // a search on Splice and a beat can take a while
@@ -139,6 +140,7 @@ Rect SongsPanel::makeRect() { return kMake; }
 Rect SongsPanel::midiRect() { return kMidi; }
 Rect SongsPanel::putBackRect() { return kPutBack; }
 Rect SongsPanel::closeRect() { return kClose; }
+Rect SongsPanel::mySamplesRect() { return kMySamples; }
 
 Rect SongsPanel::rowRect(int visibleRow, bool starter) {
     const float left = starter ? kListLeftWithStarter : kLeft;
@@ -244,6 +246,8 @@ bool SongsPanel::claim(App& app, Touch& touch) {
         touch.zone = Zone::SongsPrompt;
     } else if (starter && kMake.contains(touch.x, touch.y)) {
         touch.zone = Zone::SongsMake;
+    } else if (kMySamples.contains(touch.x, touch.y)) {
+        touch.zone = Zone::SongsMySamples;
     } else if (kMidi.contains(touch.x, touch.y)) {
         touch.zone = Zone::SongsMidi;
     } else if (app.canPutBack() && kPutBack.contains(touch.x, touch.y)) {
@@ -281,6 +285,7 @@ void SongsPanel::update(App& app, double) {
     }
     if (input.pressed(Button::Y)) askForPrompt(app);
     if (input.pressed(Button::X)) app.exportMidi();
+    if (input.pressed(Button::R)) app.usePartSamples(true);
     if (input.pressed(Button::Minus) && app.canPutBack()) {
         app.putBack();
         havePlan_ = false;
@@ -299,6 +304,7 @@ void SongsPanel::update(App& app, double) {
             case Zone::SongsPrompt: askForPrompt(app); break;
             case Zone::SongsMake: makeSong(app); break;
             case Zone::SongsMidi: app.exportMidi(); break;
+            case Zone::SongsMySamples: app.usePartSamples(true); break;
             case Zone::SongsPutBack:
                 if (app.canPutBack()) {
                     app.putBack();
@@ -468,6 +474,11 @@ void SongsPanel::draw(App& app) {
                     y += 26.0f;
                 }
             }
+            // Where the request for Splice is, to paste into Claude on a computer.
+            const std::string brief = app.sampleBriefPath();
+            const std::string shown = "for splice: " + brief.substr(brief.rfind("songs/"));
+            canvas.text(Font::Label, kTextSmall, canvas.fitText(Font::Label, kTextSmall, shown, kPrompt.w), kLeft,
+                        y + 4.0f, kInkSoft);
         }
         canvas.rect({kListLeftWithStarter - 22.0f, kDividerY + 20.0f, 3.0f, 470.0f}, kPutty);
     }
@@ -506,6 +517,7 @@ void SongsPanel::draw(App& app) {
 
     // ---- Buttons ------------------------------------------------------------
     drawButton(canvas, kMidi, "export midi", "x", kPaper, true);
+    drawButton(canvas, kMySamples, "use my samples", "r", kPaper, true);
     if (app.canPutBack()) drawButton(canvas, kPutBack, "put back", "-", kPaper, true);
     drawChip(canvas, kClose, accent);
     canvas.text(Font::Label, kTextBody, "close  b", kClose.centerX(), kClose.centerY(), kInk, AlignX::Center);

@@ -14,6 +14,7 @@ MIDI file and, if you add a Claude API key, starts a new song from a sentence.
 | A on `+ save` | Name the song with the system keyboard and save it. The same name saves over it |
 | A on a song | Open it |
 | X | Export the beat as a MIDI file |
+| R | Use my samples: put WAV files named after parts on their pads (see [Splice](#splice)) |
 | - | Put back the beat from before you opened a song or started one |
 | + | Play / stop |
 | B | Close |
@@ -123,11 +124,36 @@ can revoke, and delete `keys.txt` to turn the starter off again.
 
 ### Splice
 
+The easy way to use Splice is Claude on a computer, with the Splice connector
+turned on in Claude's settings. The app prepares the request for you:
+
+1. Every time you save a song, or the song starter makes one, the app writes
+   `songs/<name>.brief.md` next to it. It says what the song is (tempo, key,
+   scale, your idea), which parts the beat uses, and asks for one-shot
+   samples with the file name to save each one as: `kick.wav`, `snare.wav`,
+   `bass.wav`, `chord.wav` and so on.
+2. On a computer, paste the text between the lines into Claude. Claude
+   searches Splice and suggests two or three samples per part with links.
+   Download the ones you like (downloads use your Splice credits) and save
+   them under the names Claude gives.
+3. Copy them to `/switch/switch-it-up/samples/` on the SD card, start the
+   app, open songs and press R (`use my samples`).
+
+Every file named after a part goes on that part's pad (the table above).
+Tonal samples should be one note rooted on C: the sequencer plays the bass
+line and the chords by pitching them. `chord.wav` goes on all three chord
+pads, and their notes are moved so the chords stay right. The song starter
+also uses these files on its own when it writes a new beat, so a set of
+favourite samples comes back in every song. The names are the same for every
+song, so swap the files when you move on to the next one.
+
+#### Splice inside the app
+
 [Splice](https://splice.com/tools/mcp-server) has an MCP server
 (`https://mcp.splice.com/mcp`) that lets an AI search its sample catalogue.
-The song starter can hand it to Claude through the Messages API's MCP
-connector, so Claude searches Splice for samples that suit the song and lists
-them under the plan.
+With an API key, the song starter can also hand that server to Claude itself,
+through the Messages API's MCP connector, so Claude searches Splice while it
+writes the beat and lists the samples under the plan.
 
 This is experimental and not something most players can turn on yet:
 
