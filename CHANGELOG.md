@@ -110,6 +110,10 @@ round of testing on real consoles.
   finds that out before it draws and draws in software there.
 - `cmake` no longer prints a line that looks like an error when libcurl is
   not installed. It says what is missing, what that means and how to get it.
+- The pieces that `siu-render --drift` and `siu-render --sway` render were
+  in a minor, and the demo beat that plays along in them is in c minor: its
+  bass and its notes were at odds with the drone and the chords. Both
+  pieces are in c minor now.
 
 ### Changed
 
