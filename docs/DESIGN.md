@@ -47,6 +47,9 @@ family.
 
 **Type.** Labels are set in Quicksand Bold and always lowercase. Numbers are
 set in JetBrains Mono ExtraBold so they do not jump around when they change.
+The word of the logo is Fredoka SemiBold, with its letters placed by hand so
+the gaps look even; `tools/make_logo.py` draws the logo pictures and
+`src/app/splash.cpp` uses the same numbers.
 Nothing is smaller than 20 px: the screen is held at arm's length.
 
 **Touch.** Aim for touch targets of about 72 px. Where a grid needs smaller

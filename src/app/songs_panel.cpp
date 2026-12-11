@@ -251,9 +251,9 @@ bool SongsPanel::claim(App& app, Touch& touch) {
         touch.zone = Zone::SongsMake;
     } else if (promptOpen_) {
         touch.zone = Zone::SongsPromptBack;  // the prompt view closes with a tap anywhere
-    } else if (kSamplePrompt.contains(touch.x, touch.y)) {
+    } else if (starter && kSamplePrompt.contains(touch.x, touch.y)) {
         touch.zone = Zone::SongsSamplePrompt;
-    } else if (kMySamples.contains(touch.x, touch.y)) {
+    } else if (starter && kMySamples.contains(touch.x, touch.y)) {
         touch.zone = Zone::SongsMySamples;
     } else if (kMidi.contains(touch.x, touch.y)) {
         touch.zone = Zone::SongsMidi;
@@ -298,10 +298,12 @@ void SongsPanel::update(App& app, double) {
         close();
         return;
     }
-    if (input.pressed(Button::L)) promptOpen_ = true;
+    // The song starter and the samples it asks for are there only with a Claude key in keys.txt.
+    const bool starter = app.keys().songStarter();
+    if (starter && input.pressed(Button::L)) promptOpen_ = true;
     if (input.pressed(Button::Y)) askForPrompt(app);
     if (input.pressed(Button::X)) app.exportMidi();
-    if (input.pressed(Button::R)) app.usePartSamples(true);
+    if (starter && input.pressed(Button::R)) app.usePartSamples(true);
     if (input.pressed(Button::Minus) && app.canPutBack()) {
         app.putBack();
         havePlan_ = false;
@@ -573,8 +575,10 @@ void SongsPanel::draw(App& app) {
 
     // ---- Buttons ------------------------------------------------------------
     drawButton(canvas, kMidi, "export midi", "x", kPaper, true);
-    drawButton(canvas, kSamplePrompt, "sample prompt", "l", kPaper, true);
-    drawButton(canvas, kMySamples, "use my samples", "r", kPaper, true);
+    if (starter) {
+        drawButton(canvas, kSamplePrompt, "sample prompt", "l", kPaper, true);
+        drawButton(canvas, kMySamples, "use my samples", "r", kPaper, true);
+    }
     if (app.canPutBack()) drawButton(canvas, kPutBack, "put back", "-", kPaper, true);
     drawChip(canvas, kClose, accent);
     canvas.text(Font::Label, kTextBody, "close  b", kClose.centerX(), kClose.centerY(), kInk, AlignX::Center);

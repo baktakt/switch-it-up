@@ -196,12 +196,19 @@ void Canvas::line(float x1, float y1, float x2, float y2, float thickness, Color
 }
 
 Canvas::Face* Canvas::face(Font font, int size) {
-    const int key = (font == Font::Label ? 0 : 1) * 1000 + size;
+    const int key = static_cast<int>(font) * 1000 + size;
     auto found = faces_.find(key);
     if (found != faces_.end()) return &found->second;
 
-    const unsigned char* data = font == Font::Label ? siu_font_label : siu_font_number;
-    const std::size_t length = font == Font::Label ? siu_font_label_size : siu_font_number_size;
+    const unsigned char* data = siu_font_label;
+    std::size_t length = siu_font_label_size;
+    if (font == Font::Number) {
+        data = siu_font_number;
+        length = siu_font_number_size;
+    } else if (font == Font::Logo) {
+        data = siu_font_logo;
+        length = siu_font_logo_size;
+    }
     SDL_RWops* source = SDL_RWFromConstMem(data, static_cast<int>(length));
     TTF_Font* opened = source ? TTF_OpenFontRW(source, 1, size) : nullptr;
     if (!opened) return nullptr;
@@ -211,9 +218,9 @@ Canvas::Face* Canvas::face(Font font, int size) {
     result.ascent = TTF_FontAscent(opened);
     // Centre text on the height of its lowercase letters (labels) or digits (numbers).
     int minX = 0, maxX = 0, minY = 0, maxY = 0, advance = 0;
-    const Uint16 probe = font == Font::Label ? 'x' : '0';
+    const Uint16 probe = font == Font::Number ? '0' : 'x';
     if (TTF_GlyphMetrics(opened, probe, &minX, &maxX, &minY, &maxY, &advance) == 0) {
-        result.middle = font == Font::Label ? (maxY * 11) / 20 : maxY / 2;
+        result.middle = font == Font::Number ? maxY / 2 : (maxY * 11) / 20;
     } else {
         result.middle = result.ascent / 3;
     }
@@ -256,7 +263,7 @@ void Canvas::forgetTexts() {
 const SDL_Rect* Canvas::cachedText(Font font, int size, const std::string& text) {
     std::string key;
     key.reserve(text.size() + 8);
-    key += font == Font::Label ? 'l' : 'n';
+    key += font == Font::Label ? 'l' : (font == Font::Number ? 'n' : 'w');
     key += std::to_string(size);
     key += ':';
     key += text;

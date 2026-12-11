@@ -236,10 +236,12 @@ is expected to follow the [code of conduct](CODE_OF_CONDUCT.md).
 
 The code is released under the [MIT licence](LICENSE).
 
-The app embeds two typefaces, both under the SIL Open Font License 1.1:
+The app embeds three typefaces, all under the SIL Open Font License 1.1:
 [Quicksand](https://github.com/andrew-paglinawan/QuicksandFamily) by the
-Quicksand Project Authors and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)
-by the JetBrains Mono Project Authors. Their licence texts are in
+Quicksand Project Authors, [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)
+by the JetBrains Mono Project Authors and, for the logo,
+[Fredoka](https://github.com/hafontia/Fredoka-One) by the Fredoka Project
+Authors (the SemiBold instance of the variable font). Their licence texts are in
 [assets/fonts](assets/fonts).
 
 Built with [devkitPro](https://devkitpro.org), [libnx](https://github.com/switchbrew/libnx),

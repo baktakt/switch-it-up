@@ -22,7 +22,7 @@
 
 namespace siu {
 
-enum class Font { Label, Number };
+enum class Font { Label, Number, Logo };
 enum class AlignX { Left, Center, Right };
 enum class AlignY { Top, Middle, Baseline };
 
