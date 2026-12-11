@@ -106,11 +106,14 @@ connection, and every request is billed to your own Anthropic account.
 2. On a computer, create `/switch/sway/keys.txt` on the SD card:
 
    ```
-   switch-it-up keys 1
+   sway keys 1
    claude-key sk-ant-...
    ```
 
 3. Start the app, press ZL and +, press Y and type your idea.
+
+A `keys.txt` from before the new name, starting `switch-it-up keys 1`, works
+too.
 
 Optional lines:
 
@@ -126,8 +129,10 @@ can revoke, and delete `keys.txt` to turn the starter off again.
 
 ### Samples from Splice
 
-The app writes the request for samples for you, for each song. Take it to an
-AI assistant on your phone or computer:
+With a Claude key in `keys.txt`, the app also writes the request for samples
+for you, for each song. Without one, the sample prompt, `use my samples` and
+the `.brief.md` files stay away like the song starter. Take the request to
+an AI assistant on your phone or computer:
 
 1. Every time you save a song, or the song starter makes one, the app makes
    a prompt for it. Press L in the songs panel (`sample prompt`) to read it.

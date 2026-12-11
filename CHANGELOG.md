@@ -11,6 +11,11 @@ round of testing on real consoles.
 
 ### Changed
 
+- The logo's word is set in Fredoka SemiBold instead of Quicksand, with even
+  spacing between its letters. `tools/make_logo.py` draws the logo pictures.
+- Without a Claude key in `keys.txt`, the songs panel also hides the sample
+  prompt and `use my samples`, and saving a song writes no `.brief.md`.
+- `keys.txt` may start with `sway keys 1`; `switch-it-up keys 1` still works.
 - The app is now called Sway. It lives in `/switch/sway/` and its file is
   `sway.nro`. On its first start it moves everything from the old
   `/switch/switch-it-up/` folder over, without overwriting anything that is
@@ -19,6 +24,8 @@ round of testing on real consoles.
 
 ### Added
 
+- A splash with the logo while the app starts. Its four pads are hit one
+  after the other, then it fades into the app. Any button or touch skips it.
 - Audio engine with 16 voices at 48 kHz: pitch, volume, pan and decay per
   pad, choke groups and a master limiter.
 - Pads screen: a 4x4 touch grid with velocity from the touch position, the

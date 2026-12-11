@@ -1,9 +1,9 @@
 // The keys that turn on the features that talk to outside services. They live
 // in keys.txt in the data folder, which the player writes by hand on a
 // computer. Without the file, or without a key in it, the app shows nothing
-// of those features.
+// of those features: no song starter, no sample prompt, no briefs on the card.
 //
-//     switch-it-up keys 1
+//     sway keys 1                  <- or switch-it-up keys 1, from before the new name
 //     claude-key sk-ant-...        <- an Anthropic API key: turns on the song starter
 //     claude-model claude-opus-5-5 <- optional, the model the song starter asks
 //     splice-token ...             <- optional, experimental: lets the song starter

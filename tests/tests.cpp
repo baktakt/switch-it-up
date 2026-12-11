@@ -4858,6 +4858,10 @@ void testKeys() {
     CHECK(siu::parseKeys(keys, "switch-it-up keys 1\nsplice-token abc\nclaude-model claude-sonnet-5-5\n"));
     CHECK(keys.splice());
     CHECK(keys.claudeModel == "claude-sonnet-5-5");
+    siu::Keys renamed;
+    CHECK(siu::parseKeys(renamed, "sway keys 1\nclaude-key sk-ant-456\n"));  // the header since the new name
+    CHECK(renamed.claudeKey == "sk-ant-456");
+    CHECK(!siu::parseKeys(renamed, "other keys 1\nclaude-key sk-ant-789\n"));
 }
 
 void testSongNames() {

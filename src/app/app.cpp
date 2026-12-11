@@ -7,6 +7,7 @@
 
 #include "app/mascot.h"
 #include "app/songs_panel.h"
+#include "app/splash.h"
 #include "app/widgets.h"
 #include "core/dsp.h"
 #include "core/files.h"
@@ -195,6 +196,11 @@ bool App::init(const AppOptions& options) {
         logLine("canvas setup failed: %s", SDL_GetError());
         return false;
     }
+    // The logo goes up at once, while the kits, the beat and the samples load behind it.
+    if (!options_.headless) {
+        drawSplash(canvas_, 0.0f, 1.0f);
+        SDL_RenderPresent(renderer_);
+    }
 
     const Uint64 beforeKits = SDL_GetPerformanceCounter();
     sounds_.buildKits(engine_);
@@ -274,6 +280,7 @@ bool App::init(const AppOptions& options) {
     }
     running_ = true;
     ready_ = true;
+    if (!options_.headless) splashAge_ = 0.0f;  // the tour starts straight in the app
     logLine("ready");
     return true;
 }
@@ -536,6 +543,16 @@ void App::update(double dt) {
     ui.time += dt;
     if (input_.quitRequested()) running_ = false;
     updateAudioHealth();
+
+    // The splash holds the buttons until it fades. A button or a touch only skips it.
+    if (splashAge_ >= 0.0f) {
+        splashAge_ += static_cast<float>(dt);
+        if (splashAge_ < kSplashSeconds) {
+            if (input_.pressedButtons() != 0 || !input_.touches().empty()) splashAge_ = kSplashSeconds;
+            return;
+        }
+        if (splashAge_ >= kSplashSeconds + kSplashFade) splashAge_ = -1.0f;
+    }
 
     const bool samplesLoading = sounds_.loading();  // asked first, so the last file is in by the time it says no
     const int arrived = sounds_.poll(engine_);
@@ -1276,6 +1293,8 @@ std::string App::samplePromptText() const { return samplePrompt(engine_, current
 
 bool App::writeSampleBrief() {
     if (options_.headless && currentSong_.name.empty()) return true;
+    // The brief is a prompt for Claude: without a Claude key in keys.txt the app leaves no trace of it.
+    if (!keys_.songStarter()) return true;
     // The song's samples folder is made right away, so it is there to copy into.
     std::string shown = songSamplesDir();
     if (shown.rfind("sdmc:", 0) == 0) shown.erase(0, 5);  // as the player sees the card on a computer
@@ -1456,6 +1475,9 @@ void App::draw() {
     }
     if (ui.helpOpen) helpOverlay_->draw(*this);
     if (ui.petPickerOpen) petPicker_->draw(*this);
+    if (splashAge_ >= 0.0f) {
+        drawSplash(canvas_, splashAge_, 1.0f - std::max(0.0f, splashAge_ - kSplashSeconds) / kSplashFade);
+    }
 }
 
 void App::drawToast() {
@@ -1522,6 +1544,10 @@ void App::runTour() {
 
     makeDirectories(options_.screenshotDir);
     const RawInput idle;
+
+    // The splash, as it looks halfway through its bar of four hits.
+    drawSplash(canvas_, 0.45f, 1.0f);
+    shot("00-splash");
 
     advance(20, idle);
     shot("01-pads");

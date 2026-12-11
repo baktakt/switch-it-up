@@ -6,6 +6,7 @@ include(${PROJECT_SOURCE_DIR}/cmake/EmbedBinary.cmake)
 siu_embed_binary(siu_fonts
     ${PROJECT_SOURCE_DIR}/assets/fonts/Quicksand-Bold.ttf siu_font_label
     ${PROJECT_SOURCE_DIR}/assets/fonts/JetBrainsMono-ExtraBold.ttf siu_font_number
+    ${PROJECT_SOURCE_DIR}/assets/fonts/Fredoka-SemiBold.ttf siu_font_logo
 )
 
 if(NINTENDO_SWITCH)
@@ -29,6 +30,7 @@ add_executable(sway
     pads_screen.cpp
     sequencer_screen.cpp
     songs_panel.cpp
+    splash.cpp
     sound_bank.cpp
     sound_browser.cpp
     sound_library.cpp

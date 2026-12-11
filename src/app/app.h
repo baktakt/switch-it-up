@@ -305,6 +305,7 @@ private:
     bool running_ = false;
     bool ready_ = false;  // init() finished: there is a project worth saving on the way out
     bool ttfReady_ = false;
+    float splashAge_ = -1.0f;  // seconds the splash has shown; below 0 when it is gone
     std::string dataDir_;
     std::string projectPath_;
     std::string settingsPath_;

@@ -7,7 +7,15 @@
 namespace siu {
 namespace {
 
-constexpr const char* kHeader = "switch-it-up keys";
+// The first line. Files written before the app was called Sway keep working.
+constexpr const char* kHeaders[] = {"sway keys", "switch-it-up keys"};
+
+bool startsWithHeader(const std::string& line) {
+    for (const char* header : kHeaders) {
+        if (line.compare(0, std::string(header).size(), header) == 0) return true;
+    }
+    return false;
+}
 
 std::string trimmed(const std::string& text) {
     const size_t first = text.find_first_not_of(" \t\r");
@@ -30,7 +38,7 @@ bool plainWord(const std::string& text) {
 bool parseKeys(Keys& keys, const std::string& text) {
     std::istringstream in(text);
     std::string line;
-    if (!std::getline(in, line) || trimmed(line).compare(0, std::string(kHeader).size(), kHeader) != 0) {
+    if (!std::getline(in, line) || !startsWithHeader(trimmed(line))) {
         return false;
     }
     while (std::getline(in, line)) {
