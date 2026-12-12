@@ -16,6 +16,7 @@
 
 #include "app/input.h"
 #include "app/motion.h"
+#include "app/pad_grid.h"
 #include "app/pet_sprites.h"
 #include "app/sound_library.h"
 #include "app/sway_player.h"
@@ -5118,6 +5119,47 @@ void testPartSamples() {
 // Pads that do not wait for the picture (app/quick_pads.h)
 // ---------------------------------------------------------------------------
 
+void testPadGrid() {
+    namespace grid = siu::padgrid;
+    // Sixteen pads, the first one bottom left, and every finger on one of them finds it.
+    for (int i = 0; i < siu::kPadsPerBank; ++i) {
+        const siu::Rect pad = grid::rect(i);
+        CHECK_EQ(grid::at(pad.centerX(), pad.centerY()), i);
+        CHECK_EQ(grid::at(pad.x + 1.0f, pad.y + 1.0f), i);
+        CHECK_EQ(grid::at(pad.right() - 1.0f, pad.bottom() - 1.0f), i);
+    }
+    CHECK(grid::rect(0).x < grid::rect(1).x);
+    CHECK(grid::rect(0).y > grid::rect(4).y);
+    // The gaps belong to the nearest pad, and what is around the grid to none.
+    const siu::Rect first = grid::rect(0), second = grid::rect(1), above = grid::rect(4);
+    CHECK_EQ(grid::at(first.right() + 2.0f, first.centerY()), 0);
+    CHECK_EQ(grid::at(second.x - 2.0f, first.centerY()), 1);
+    CHECK_EQ(grid::at(first.centerX(), first.y - 2.0f), 0);
+    CHECK_EQ(grid::at(first.centerX(), above.bottom() + 2.0f), 4);
+    CHECK_EQ(grid::at(first.x - grid::kGap, first.centerY()), -1);
+    CHECK_EQ(grid::at(first.centerX(), first.bottom() + grid::kGap), -1);
+    CHECK_EQ(grid::at(-5.0f, -5.0f), -1);
+    // No finger on a pad is on the bar above the pads as well: whoever answers a finger on a pad
+    // without asking the bar relies on that. (The bar takes nothing below kContentTop.)
+    CHECK(grid::kTop - grid::kGap * 0.5f > siu::theme::kContentTop);
+    for (float x = 0.0f; x < siu::theme::kScreenWidth; x += 7.0f) {
+        CHECK_EQ(grid::at(x, siu::theme::kContentTop), -1);
+    }
+    // Loud in the middle, soft at the edge.
+    const siu::Rect pad = grid::rect(6);
+    CHECK_EQ(grid::velocityAt(6, pad.centerX(), pad.centerY()) * 100.0f, 100);
+    CHECK_EQ(std::lround(grid::velocityAt(6, pad.x, pad.centerY()) * 100.0f), 45);
+    CHECK(grid::velocityAt(6, pad.centerX() + pad.w * 0.25f, pad.centerY()) > 0.8f);
+    CHECK_EQ(std::lround(grid::velocityAt(6, pad.x - 400.0f, pad.y - 400.0f) * 100.0f), 45);
+    // Eight buttons, each its own.
+    uint32_t all = 0;
+    for (uint32_t button : grid::kButtons) {
+        CHECK((all & button) == 0);
+        all |= button;
+    }
+    CHECK((all & (siu::Button::ZL | siu::Button::ZR)) == 0);
+}
+
 void testEnginePlaysAtOnce() {
     // A hit that the audio thread finds itself sounds like one that came through the queue.
     auto engine = std::make_unique<Engine>();
@@ -5247,6 +5289,7 @@ const TestCase kTests[] = {
     {"log", testLog},
     {"input buttons and sticks", testInputButtons},
     {"input touches", testInputTouches},
+    {"where the pads sit", testPadGrid},
     {"a hit from the audio thread", testEnginePlaysAtOnce},
     {"json", testJson},
     {"keys file", testKeys},

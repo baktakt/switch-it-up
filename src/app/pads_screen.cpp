@@ -2,6 +2,7 @@
 #include <cmath>
 #include <string>
 
+#include "app/pad_grid.h"
 #include "app/widgets.h"
 
 namespace siu {
@@ -9,28 +10,15 @@ namespace {
 
 using namespace theme;
 
-constexpr float kGridTop = 136.0f;
-constexpr float kGap = 12.0f;
-constexpr float kPadWidth = (kScreenWidth - 2.0f * kMargin - 3.0f * kGap) / 4.0f;
-constexpr float kPadHeight = (kContentBottom - kGridTop - 3.0f * kGap) / 4.0f;
+// Where the pads sit and which buttons play them is in app/pad_grid.h: the
+// thread that answers a hit before this screen sees it goes by the same.
+using padgrid::kGap;
 constexpr float kPadRadius = 22.0f;
 constexpr float kPadDepth = 7.0f;   // how far a pad stands out
 constexpr float kPadTravel = 5.0f;  // how far it sinks when pressed
 
-// The buttons that play pads 1-8 (or 9-16 with ZL), in pad order: for each
-// hand bottom, left, top, right.
-constexpr uint32_t kPadButtons[8] = {Button::Down, Button::Left, Button::Up, Button::Right,
-                                     Button::B,    Button::Y,    Button::X,  Button::A};
-constexpr const char* kPadHints[8] = {"down", "left", "up", "right", "b", "y", "x", "a"};
-
-// A tap in the middle of a pad is loud, a tap near its edge is soft: the
-// Switch screen cannot feel pressure, so position stands in for it.
-float velocityAt(const Rect& pad, float x, float y) {
-    const float dx = std::fabs(x - pad.centerX()) / (pad.w * 0.5f);
-    const float dy = std::fabs(y - pad.centerY()) / (pad.h * 0.5f);
-    const float distance = std::min(1.0f, std::max(dx, dy));
-    return 1.0f - 0.55f * distance * distance;
-}
+constexpr const uint32_t* kPadButtons = padgrid::kButtons;
+constexpr const char* kPadHints[padgrid::kNumButtons] = {"down", "left", "up", "right", "b", "y", "x", "a"};
 
 void drawHint(Canvas& canvas, const char* hint, float cx, float cy) {
     canvas.circle(cx, cy, 16.0f, kInk);
@@ -64,34 +52,28 @@ const char* buttonHint(int indexInBank, bool shift) {
     return kPadHints[indexInBank - first];
 }
 
-Rect PadsScreen::padRect(int indexInBank) {
-    const int column = indexInBank % 4;
-    const int row = indexInBank / 4;  // row 0 is at the bottom, like on a drum machine
-    return {kMargin + static_cast<float>(column) * (kPadWidth + kGap),
-            kGridTop + static_cast<float>(3 - row) * (kPadHeight + kGap), kPadWidth, kPadHeight};
-}
+Rect PadsScreen::padRect(int indexInBank) { return padgrid::rect(indexInBank); }
 
+// A finger that lands on a pad plays it. (Where the thread that feeds the
+// sound reads the touch screen, it has done this before the frame saw the
+// finger, and the finger does not come by here: see App::handleTouches().)
 bool PadsScreen::claim(App& app, Touch& touch) {
-    for (int i = 0; i < kPadsPerBank; ++i) {
-        const Rect area = padRect(i);
-        // The gaps between pads belong to the nearest pad: no dead spots while drumming.
-        const Rect target = {area.x - kGap * 0.5f, area.y - kGap * 0.5f, area.w + kGap, area.h + kGap};
-        if (!target.contains(touch.x, touch.y)) continue;
-        touch.zone = Zone::Pad;
-        touch.index = app.ui.bank * kPadsPerBank + i;
-        app.hitPad(touch.index, velocityAt(area, touch.x, touch.y));
-        return true;
-    }
-    return false;
+    const int i = padgrid::at(touch.x, touch.y);
+    if (i < 0) return false;
+    touch.zone = Zone::Pad;
+    touch.index = app.ui.bank * kPadsPerBank + i;
+    app.hitPad(touch.index, padgrid::velocityAt(i, touch.x, touch.y));
+    return true;
 }
 
 void PadsScreen::update(App& app, double) {
     Input& input = app.input();
     UiState& ui = app.ui;
     const int first = ui.bank * kPadsPerBank;
-    const int shift = ui.shift ? 8 : 0;
+    const int shift = ui.shift ? padgrid::kShiftedBy : 0;
 
-    for (int i = 0; i < 8; ++i) {
+    // A press that was answered before this frame saw it is not "pressed" here any more, only held.
+    for (int i = 0; i < padgrid::kNumButtons; ++i) {
         const int pad = first + shift + i;
         if (input.pressed(kPadButtons[i])) app.hitPad(pad, 1.0f);
         if (input.held(kPadButtons[i])) ui.pads[static_cast<size_t>(pad)].pressed = true;
