@@ -6,7 +6,8 @@
 // land on the exact sample. Everything else may be called from the UI thread:
 //
 //  * Events that must happen in order (pad hits, play, stop) travel through a
-//    lock-free queue.
+//    lock-free queue. (A pad hit that the audio thread finds itself needs no
+//    queue: see playPad().)
 //  * Settings, mixer levels and pattern data are plain atomics that both
 //    threads may read and write at any time. Level changes glide over about
 //    10 ms on the audio thread, so moving a fader never clicks.
@@ -125,6 +126,12 @@ public:
     // Fills `frames` frames of interleaved stereo float audio at kSampleRate.
     void render(float* out, int frames);
 
+    // A hit that sounds with the very next frame render() makes: for the
+    // thread that calls render(), between two calls, when it has found the
+    // hit itself (see app/quick_pads.h). `record` stands in for recording():
+    // the caller knows whether this hit belongs into the pattern.
+    void playPad(int pad, float velocity, bool record);
+
     // What render() hands out is this many frames behind the clock: the time
     // the limiter needs to see a loud moment coming.
     static constexpr int kLatencyFrames = Limiter::kLookahead;
@@ -171,6 +178,7 @@ private:
     static double stepTime(int index, double swing);
 
     void handleCommands();
+    void hitPad(int pad, float velocity, bool record);
     void startTransport();
     void stopTransport();
     void fireStep();

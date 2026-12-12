@@ -5114,6 +5114,62 @@ void testPartSamples() {
     CHECK(brief.find("rooted on C") != std::string::npos);
 }
 
+// ---------------------------------------------------------------------------
+// Pads that do not wait for the picture (app/quick_pads.h)
+// ---------------------------------------------------------------------------
+
+void testEnginePlaysAtOnce() {
+    // A hit that the audio thread finds itself sounds like one that came through the queue.
+    auto engine = std::make_unique<Engine>();
+    const Sample tone = makeTone(10);
+    engine->setPadSample(0, &tone);
+    engine->setPadSample(1, &tone);
+    engine->playPad(0, 1.0f, false);
+    CHECK_EQ(engine->padTriggerCount(0), 1);  // at once, not at the next render()
+    float out[2 * 256];
+    engine->render(out, 256);
+    CHECK(out[2 * kLate] != 0.0f);
+    CHECK(out[2 * (kLate - 1)] == 0.0f);
+    engine->playPad(-1, 1.0f, false);
+    engine->playPad(siu::kNumPads, 1.0f, false);
+    engine->playPad(1, 7.0f, false);  // as loud as it gets, no louder
+    CHECK_EQ(engine->padTriggerVelocity(1) * 100.0f, 100);
+    CHECK_EQ(engine->padTriggerCount(1), 1);
+
+    // Whether it goes into the pattern is the caller's word, not the engine's switch.
+    engine->setTempo(120.0f);
+    engine->play();
+    renderFrames(*engine, 14400);  // 2.4 steps in
+    engine->playPad(0, 0.8f, true);
+    CHECK(engine->step(0, 0, 2).on());
+    CHECK_EQ(engine->step(0, 0, 2).velocity, 102);
+    engine->setRecording(true);
+    engine->playPad(1, 0.8f, false);
+    CHECK(!engine->trackHasSteps(0, 1));
+    engine->setRecording(false);
+
+    // A hit just before a step is that step's hit: it is written there and not played twice.
+    renderFrames(*engine, 21600 - 14400);  // 3.6 steps in
+    const uint32_t before = engine->padTriggerCount(1);
+    engine->playPad(1, 1.0f, true);
+    CHECK(engine->step(0, 1, 4).on());
+    renderFrames(*engine, 6000);
+    CHECK_EQ(engine->padTriggerCount(1), before + 1);
+
+    // What the UI asked for before the hit comes first: a beat that was just started runs, and takes the hit.
+    engine->stop();
+    renderFrames(*engine, 64);
+    engine->clearPattern(0);
+    engine->play();
+    engine->playPad(0, 0.5f, true);
+    CHECK(engine->playing());
+    CHECK(engine->step(0, 0, 0).on());
+    engine->stop();
+    engine->playPad(1, 0.5f, true);  // and one that was just stopped does not
+    CHECK(!engine->playing());
+    CHECK(!engine->trackHasSteps(0, 1));
+}
+
 struct TestCase {
     const char* name;
     void (*run)();
@@ -5191,6 +5247,7 @@ const TestCase kTests[] = {
     {"log", testLog},
     {"input buttons and sticks", testInputButtons},
     {"input touches", testInputTouches},
+    {"a hit from the audio thread", testEnginePlaysAtOnce},
     {"json", testJson},
     {"keys file", testKeys},
     {"song names", testSongNames},
