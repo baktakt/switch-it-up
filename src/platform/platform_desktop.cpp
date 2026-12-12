@@ -19,12 +19,14 @@
 #include "platform/platform.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <thread>
 
+#include "app/pad_grid.h"
 #include "core/pretend_renderer.h"
 
 #include <cstdio>
@@ -229,6 +231,74 @@ float axis(SDL_GameControllerAxis which) {
 
 bool accelerated = true;
 
+// ---- Pretend hands ----
+//
+// The thread that feeds a console's sound can read the buttons as well, so
+// that a hit on a pad does not wait for the picture (see app/quick_pads.h).
+// A computer's keyboard cannot be read from that thread, and the pretend
+// console (see below) makes no sound to play to anyway. So a pretend player
+// does the playing, for whoever wants to watch the two threads share it:
+//
+//   SIU_PRETEND_HANDS=100   it hits pads a hundred times, the eight pad
+//                           buttons in turn and every third time a finger on
+//                           the screen, twenty hits without ZL and twenty
+//                           with, and just before every seventh hit it
+//                           presses R: the next bank, or with ZL the next
+//                           pattern
+//
+// What these hands hold down is a matter of the time alone. So both threads
+// find the same thing, each at the moment it looks, as on a console. The log
+// says at the end how many hits each thread started: together they are as
+// many as were played, if every hit sounded once.
+struct Hands {
+    static constexpr long long kFirstAfter = 1000000;  // microseconds after the first frame
+    static constexpr long long kEvery = 173000;        // from one hit to the next...
+    static constexpr long long kHeld = 70000;          // ...and how long each is held
+    static constexpr long long kZlAhead = 60000;       // ZL goes down and up this long before a hit
+    static constexpr int kRow = 20;                    // hits in a row without ZL, then as many with it
+    static constexpr long long kRAhead = 4000;         // R goes down this long before a hit: within the same picture
+    static constexpr long long kRHeld = 40000;         // ...and stays down this long
+    static constexpr int kREvery = 7;                  // before every so many hits
+
+    int hits = 0;                         // how many it plays: 0 and there are no hands
+    std::atomic<long long> startedAt{0};  // when the first frame was, 0 before it
+
+    static long long now() {
+        return std::chrono::duration_cast<std::chrono::microseconds>(
+                   std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+    }
+
+    // Adds what the hands hold right now.
+    void hold(uint32_t& buttons, int& touchCount, RawInput::Point* touches) const {
+        const long long started = startedAt.load();
+        if (hits <= 0 || started == 0) return;
+        const long long time = now() - started - kFirstAfter;
+        if (time + kZlAhead < 0) return;
+        const long long row = (time + kZlAhead) / (kRow * kEvery);
+        if (row % 2 == 1 && row * kRow < hits) buttons |= Button::ZL;
+        if (time + kRAhead >= 0) {
+            const long long next = (time + kRAhead) / kEvery;  // the hit that R comes before
+            if (next < hits && next % kREvery == kREvery - 2 && (time + kRAhead) % kEvery < kRHeld)
+                buttons |= Button::R;
+        }
+        if (time < 0) return;
+        const long long hit = time / kEvery;
+        if (hit >= hits || time % kEvery >= kHeld) return;
+        if (hit % 3 != 2) {
+            buttons |= padgrid::kButtons[hit % padgrid::kNumButtons];
+        } else if (touchCount < kMaxTouches) {
+            // Somewhere on a pad, not always in its middle.
+            const Rect pad = padgrid::rect(static_cast<int>((hit * 7) % kPadsPerBank));
+            RawInput::Point& point = touches[touchCount++];
+            point.id = 2000 + static_cast<int>((hit / 3) % 3);
+            point.x = pad.centerX() + static_cast<float>(hit % 5 - 2) * 20.0f;
+            point.y = pad.centerY() + static_cast<float>(hit % 4 - 1) * 12.0f;
+        }
+    }
+};
+Hands hands;
+
 #if defined(__linux__)
 // Finds out whether the graphics card can be used for drawing, by letting a
 // copy of this process try. Trying it here is not safe: where a graphics
@@ -278,6 +348,7 @@ void init() {
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
     SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
+    if (const char* wish = std::getenv("SIU_PRETEND_HANDS")) hands.hits = std::atoi(wish);
 }
 
 bool acceleratedDrawing() { return accelerated; }
@@ -387,6 +458,10 @@ void readInput(RawInput& input) {
         point.x = fingers[i].x;
         point.y = fingers[i].y;
     }
+    if (hands.hits > 0) {
+        if (hands.startedAt.load() == 0) hands.startedAt.store(Hands::now());
+        hands.hold(input.buttons, input.touchCount, input.touches);
+    }
 
     // Motion: a controller that has sensors is the one sensor there is. A hand the mouse moves comes first.
     const Uint64 now = SDL_GetPerformanceCounter();
@@ -402,6 +477,13 @@ void readInput(RawInput& input) {
         readMouseHand(mouseHands[hand], input.motion[hand], seconds);
     }
 }
+
+// Only the pretend hands can be read by the thread that feeds the sound. With them, that
+// thread sees no keyboard and no mouse, and neither does the app while it goes by what
+// that thread saw.
+bool quickInputAvailable() { return hands.hits > 0; }
+
+void readQuickInput(QuickSample& sample) { hands.hold(sample.buttons, sample.touchCount, sample.touches); }
 
 void buzz(int hand, float strength, float hertz) {
     (void)hertz;  // these motors have one pitch each

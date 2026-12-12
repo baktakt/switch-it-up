@@ -87,15 +87,17 @@ endif()
 
 if(SIU_BUILD_TESTS)
     enable_testing()
-    # The input handling, the motion sensors, the way sway is played and the
-    # sound library have no SDL in them, so they are tested here as well. The
-    # library is built without a network for the tests.
+    # The input handling, the pads that do not wait for the picture, the
+    # motion sensors, the way sway is played and the sound library have no SDL
+    # in them, so they are tested here as well. The library is built without a
+    # network for the tests.
     find_package(Threads REQUIRED)
     add_executable(siu-tests
         tests/tests.cpp
         src/app/http.cpp
         src/app/input.cpp
         src/app/motion.cpp
+        src/app/quick_pads.cpp
         src/app/sound_library.cpp
         src/app/sway_player.cpp
     )

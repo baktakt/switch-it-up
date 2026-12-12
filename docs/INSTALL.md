@@ -60,7 +60,7 @@ The app keeps everything in its own folder:
 | --- | --- |
 | `/switch/switch-it-up/project.siu` | Your beat. Plain text, saved by itself a few seconds after a change and when you leave. |
 | `/switch/switch-it-up/samples/` | Your WAV files. The first 32, in alphabetical order, load onto banks c and d. |
-| `/switch/switch-it-up/settings.txt` | What you picked for yourself: the mascot, and the `motion` setting of the sway screen if you changed it. If the app ever had to enlarge its sound buffers, their size is here too. Plain text. Delete it and the app asks again. You can add the line `audio-output buffered` to it, see "The sound crackles" below, or `rumble off`, see "Sway" below. |
+| `/switch/switch-it-up/settings.txt` | What you picked for yourself: the mascot, and the `motion` setting of the sway screen if you changed it. If the app ever had to enlarge its sound buffers, their size is here too. Plain text. Delete it and the app asks again. You can add the line `audio-output buffered` to it, see "The sound crackles" below, `quick-pads off`, see "A pad plays twice" below, or `rumble off`, see "Sway" below. |
 | `/switch/switch-it-up/log.txt` | What the app did the last time it ran: how it started, what it loaded, how smoothly it drew. Attach it to bug reports. |
 | `/switch/switch-it-up/pad-sounds.txt` | Which sound you chose for which pad in the sound browser. Plain text. Delete it and all pads play their own sounds again. |
 | `/switch/switch-it-up/library/` | The sounds you tried from the sound library, and the list of what the library has. Safe to delete: the app downloads again what it needs. |
@@ -205,6 +205,17 @@ If the sound is bad and no note shows, or there is no sound at all, add the
 line `audio-output buffered` to `settings.txt`. The app then uses the steady
 way from the start. Please also open an issue and attach `log.txt`. Its
 lines starting with `audio:` say what the console did.
+
+**A pad plays twice, does not play at all, or a button does the wrong thing
+on the pads screen.** On the Switch a hit on the pads screen does not wait
+for the next picture: the part of the app that feeds the sound reads the
+buttons and the touch screen itself and starts the sound at once. If you see
+anything like the above, add the line `quick-pads off` to `settings.txt`.
+The pads are then read once per picture again, which costs about a hundredth
+of a second. Please open an issue and attach `log.txt`. Its lines starting
+with `pads:` say who read the buttons. One thing is as it should be: ZL, or
+the button for another bank, has to go down before the pad. A pad that is a
+moment early plays what showed before.
 
 **Sway: leaning or raising a controller goes the wrong way, or does
 nothing.** The `motion` control at the bottom right of the sway screen has

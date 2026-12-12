@@ -277,14 +277,23 @@ void Engine::render(float* out, int frames) {
     barPosition_.store(playing_ ? static_cast<float>(position_) : 0.0f, std::memory_order_relaxed);
 }
 
+void Engine::playPad(int pad, float velocity, bool record) {
+    if (!validPad(pad)) return;
+    // What the UI asked for before this hit comes before it: a beat that was just started is running.
+    handleCommands();
+    hitPad(pad, clampTo(velocity, 0.0f, 1.0f), record);
+}
+
+void Engine::hitPad(int pad, float velocity, bool record) {
+    startVoice(pad, velocity, 0);
+    if (playing_ && record) recordHit(pad, velocity);
+}
+
 void Engine::handleCommands() {
     Command command;
     while (commands_.pop(command)) {
         switch (command.type) {
-            case CommandType::PadOn:
-                startVoice(command.pad, command.velocity, 0);
-                if (playing_ && recording_.load()) recordHit(command.pad, command.velocity);
-                break;
+            case CommandType::PadOn: hitPad(command.pad, command.velocity, recording_.load()); break;
             case CommandType::Play:
                 if (!playing_) startTransport();
                 break;

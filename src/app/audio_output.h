@@ -19,6 +19,7 @@
 
 #include <SDL.h>
 
+#include "app/quick_pads.h"
 #include "core/audio_feed.h"
 #include "core/engine.h"
 
@@ -36,6 +37,13 @@ public:
     // be set up: `problem` then says why, and is empty for a device without.
     bool openDirect(Engine& engine, std::string& problem);
     void close();
+
+    // The pads that do not wait for the picture (see app/quick_pads.h), or
+    // null. Where the device can be read by the thread of the direct way,
+    // that thread takes a turn with them at every tick. Call it while closed.
+    void setQuickPads(QuickPads* pads) { quickPads_ = pads; }
+    // The time now on the clock those turns are counted by, in nanoseconds.
+    static uint64_t clockNanoseconds();
     bool isOpen() const { return device_ != 0 || feedThread_ != nullptr; }
     bool direct() const { return feedThread_ != nullptr; }
     // What the sound card agreed to. Only meaningful while open through SDL.
@@ -91,6 +99,8 @@ private:
     SDL_Thread* feedThread_ = nullptr;
     std::atomic<bool> feedQuit_{false};
     AudioFeed feed_;
+    QuickPads* quickPads_ = nullptr;
+    bool quickPadsRead_ = false;  // this device lets the thread read the buttons
 
     // The latest request, written by the audio thread and read by the UI
     // thread. The count goes odd while the two values are being written, so

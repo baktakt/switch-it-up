@@ -13,6 +13,7 @@
 #include "app/canvas.h"
 #include "app/input.h"
 #include "app/motion.h"
+#include "app/quick_pads.h"
 #include "app/sound_bank.h"
 #include "app/sound_library.h"
 #include "app/sway_player.h"
@@ -268,6 +269,9 @@ private:
     void updateAudioHealth();
     void updateDirectAudio();
     void logDirectAudio(const AudioOutput::DirectState& state);
+    bool padsTakeHits() const;
+    void noteQuickAnswer(const QuickPads::Answer& answer);
+    void clearPadTrack(int pad);
     void saveSettingsFile();
     void applyPadSources(const PadSources& wanted);
     void rememberForPutBack();
@@ -277,6 +281,9 @@ private:
     SDL_Renderer* renderer_ = nullptr;
     Engine engine_;
     SoundBank sounds_;
+    // The pads that do not wait for the picture, see app/quick_pads.h. Declared before the sound output,
+    // like the engine: the thread of that output uses both for as long as it runs.
+    QuickPads quickPads_;
     AudioOutput audio_;
     Canvas canvas_;
     Input input_;
@@ -356,6 +363,12 @@ private:
     bool audioBuffered_ = false;    // settings.txt asks for SDL's buffers, also where sound can be fed directly
     bool directAnnounced_ = false;  // the direct way: the log has said what it measured...
     uint32_t directRaised_ = 0;     // ...and how many times it put a piece more on the way
+
+    // The pads that do not wait for the picture (quickPads_ above).
+    bool quickPadsOn_ = true;      // false for "quick-pads off" in settings.txt
+    bool quickAnnounced_ = false;  // the log has said that the feeding thread reads the buttons...
+    uint32_t quickTakenBack_ = 0;  // ...and how many times the UI took them back
+    long screenHits_ = 0;          // hits the UI thread started itself
 };
 
 }  // namespace siu
