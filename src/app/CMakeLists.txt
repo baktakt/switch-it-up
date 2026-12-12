@@ -27,6 +27,7 @@ add_executable(switch-it-up
     mixer_screen.cpp
     motion.cpp
     pads_screen.cpp
+    quick_pads.cpp
     sequencer_screen.cpp
     songs_panel.cpp
     sound_bank.cpp

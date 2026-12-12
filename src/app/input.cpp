@@ -31,7 +31,8 @@ int Input::Repeater::update(int now, double dt) {
 }
 
 void Input::update(const RawInput& raw, double dt) {
-    pressed_ = raw.buttons & ~held_;
+    // A press that was answered already is nobody's to answer again.
+    pressed_ = raw.buttons & ~held_ & ~raw.answeredButtons;
     released_ = held_ & ~raw.buttons;
     held_ = raw.buttons;
 
@@ -80,6 +81,7 @@ void Input::update(const RawInput& raw, double dt) {
         touch.x = touch.startX = point.x;
         touch.y = touch.startY = point.y;
         touch.began = true;
+        touch.quickPad = point.quickPad;
         touches_.push_back(touch);
     }
 

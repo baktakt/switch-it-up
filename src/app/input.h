@@ -61,9 +61,14 @@ struct RawInput {
     struct Point {
         int id = 0;
         float x = 0.0f, y = 0.0f;  // in 1280x720 screen space
+        // The pad this finger has played already, before the frame saw it land (see app/quick_pads.h), -1 for none.
+        int quickPad = -1;
     };
 
-    uint32_t buttons = 0;              // Button bits that are held down
+    uint32_t buttons = 0;  // Button bits that are held down
+    // Of those, the ones whose press was answered before the frame saw it (see app/quick_pads.h): held, but
+    // not pressed any more for anybody else.
+    uint32_t answeredButtons = 0;
     float leftX = 0.0f, leftY = 0.0f;  // sticks: -1..1, right and down are positive
     float rightX = 0.0f, rightY = 0.0f;
     int touchCount = 0;
@@ -83,6 +88,7 @@ struct Touch {
     bool began = false;  // true on the first frame
     bool ended = false;  // true on the last frame, the position is where it lifted
     double age = 0.0;    // seconds since it began
+    int quickPad = -1;   // the pad it has played already when it began, see RawInput::Point
 
     // Scratch space for whoever claims the touch when it begins.
     int zone = 0;  // which widget owns it, 0 for nobody

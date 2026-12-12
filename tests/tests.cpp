@@ -3,6 +3,7 @@
 // needed: build the `siu-tests` target and run it, or use `ctest`.
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -18,6 +19,7 @@
 #include "app/motion.h"
 #include "app/pad_grid.h"
 #include "app/pet_sprites.h"
+#include "app/quick_pads.h"
 #include "app/sound_library.h"
 #include "app/sway_player.h"
 #include "core/audio_feed.h"
@@ -5212,6 +5214,1388 @@ void testEnginePlaysAtOnce() {
     CHECK(!engine->trackHasSteps(0, 1));
 }
 
+void testInputAnsweredPresses() {
+    // A press that was answered before the frame saw it is held, and nobody's to answer again.
+    siu::Input input;
+    siu::RawInput raw;
+    const double dt = 1.0 / 60.0;
+    raw.buttons = siu::Button::A | siu::Button::Down;
+    raw.answeredButtons = siu::Button::A;
+    input.update(raw, dt);
+    CHECK(!input.pressed(siu::Button::A));
+    CHECK(input.held(siu::Button::A));
+    CHECK(input.pressed(siu::Button::Down));
+    CHECK_EQ(input.pressedButtons(), siu::Button::Down);
+    input.update(raw, dt);
+    CHECK_EQ(input.pressedButtons(), 0u);
+    raw.buttons = 0;
+    raw.answeredButtons = 0;
+    input.update(raw, dt);
+    CHECK_EQ(input.releasedButtons(), siu::Button::A | siu::Button::Down);
+    // A mark on a button that is not new changes nothing, and one that is gone leaves no press behind.
+    raw.buttons = siu::Button::B;
+    input.update(raw, dt);
+    CHECK(input.pressed(siu::Button::B));
+    raw.answeredButtons = siu::Button::B;
+    input.update(raw, dt);
+    CHECK(!input.pressed(siu::Button::B));
+    raw.answeredButtons = 0;
+    input.update(raw, dt);
+    CHECK(!input.pressed(siu::Button::B));
+    CHECK(input.held(siu::Button::B));
+
+    // A finger takes along what it was answered with when it landed, and keeps it.
+    raw = siu::RawInput();
+    raw.touchCount = 2;
+    raw.touches[0].id = 3;
+    raw.touches[0].quickPad = 21;
+    raw.touches[1].id = 4;
+    input.update(raw, dt);
+    CHECK_EQ(input.touches().size(), 2);
+    CHECK_EQ(input.touches()[0].quickPad, 21);
+    CHECK_EQ(input.touches()[1].quickPad, -1);
+    raw.touches[0].quickPad = -1;
+    raw.touches[1].quickPad = 5;  // too late: this finger was seen before
+    input.update(raw, dt);
+    CHECK_EQ(input.touches()[0].quickPad, 21);
+    CHECK_EQ(input.touches()[1].quickPad, -1);
+    CHECK_EQ(siu::Touch().quickPad, -1);
+    CHECK_EQ(siu::RawInput().answeredButtons, 0u);
+}
+
+// The two threads of app/quick_pads.h in one, so that a test can say who does what when.
+struct QuickRig {
+    siu::QuickPads pads;
+    siu::QuickSample device;                // what the buttons and the screen show right now
+    uint64_t time = 5000000000ull;          // nanoseconds
+    bool recording = false;                 // what the UI has told the engine
+    bool showing = false;                   // what the UI says a hit means: do the pads show,
+    int bank = 0;                           // which bank,
+    bool latch = false;                     // and is record latched on
+    std::vector<siu::QuickPads::Hit> hits;  // everything the feeding thread started
+
+    // One of those hits, or one on no pad at all where there is none with that number.
+    siu::QuickPads::Hit hit(size_t index) const {
+        siu::QuickPads::Hit none;
+        none.pad = -1;
+        return index < hits.size() ? hits[index] : none;
+    }
+
+    void wait(double milliseconds) { time += static_cast<uint64_t>(milliseconds * 1000000.0); }
+
+    // One turn of the feeding thread. False when the reading was not its own.
+    bool turn() {
+        if (!pads.beginTurn()) return false;
+        siu::QuickPads::Hit found[siu::QuickPads::kMaxHits];
+        const int count = pads.turn(device, time, recording, found);
+        hits.insert(hits.end(), found, found + count);
+        return true;
+    }
+
+    // A frame of the UI thread up to where it has its input: what the frame goes by.
+    siu::RawInput read(bool wanted = true) {
+        pads.beforeRead(time, wanted);
+        siu::RawInput raw;
+        raw.buttons = device.buttons;
+        raw.touchCount = std::max(0, std::min(device.touchCount, siu::kMaxTouches));  // as the platforms read it
+        for (int i = 0; i < raw.touchCount; ++i) raw.touches[i] = device.touches[i];
+        pads.afterRead(raw);
+        return raw;
+    }
+    // The rest of it: the UI has done what that input asked for, and says what a hit means now.
+    void done() { pads.caughtUp(showing, bank, latch); }
+    // A whole frame.
+    siu::RawInput frame(bool wanted = true) {
+        const siu::RawInput raw = read(wanted);
+        done();
+        return raw;
+    }
+    // The UI makes up its mind about what a hit means, with nothing pressed to make it do so.
+    void map(bool nowShowing, int nowBank, bool nowLatch) {
+        showing = nowShowing;
+        bank = nowBank;
+        latch = nowLatch;
+        done();
+    }
+
+    // Frames and turns until the feeding thread reads.
+    void handOver() {
+        frame();
+        turn();
+        frame();
+    }
+    // Frames without a turn until the UI has taken the reading back.
+    void standStill() {
+        wait(25);
+        frame();
+        wait(25);
+        frame();
+    }
+    // True when the reading is offered again this long after it was taken back, and not 20 ms before.
+    bool comesBackAfter(uint64_t nanoseconds) {
+        time += nanoseconds - 20000000ull;
+        frame();
+        const bool early = turn();
+        time += 20000000ull;
+        frame();
+        const bool onTime = turn();
+        frame();
+        return !early && onTime && pads.reading();
+    }
+
+    void land(int id, float x, float y) {
+        siu::RawInput::Point& point = device.touches[device.touchCount++];
+        point.id = id;
+        point.x = x;
+        point.y = y;
+    }
+    void lift(int id) {
+        for (int i = 0; i < device.touchCount; ++i) {
+            if (device.touches[i].id != id) continue;
+            device.touches[i] = device.touches[--device.touchCount];
+            return;
+        }
+    }
+};
+
+void testQuickPadsWhoReads() {
+    using siu::Button::A;
+    using siu::Button::Down;
+    using siu::Button::Minus;
+    // As long as no feeding thread comes by, the UI reads for itself, and nothing is marked.
+    {
+        QuickRig rig;
+        rig.map(true, 0, false);
+        CHECK(!rig.turn());  // nothing offered: the buttons are not the feeding thread's
+        for (int i = 0; i < 5; ++i) {
+            rig.device.buttons = i % 2 ? Down : 0u;
+            const siu::RawInput raw = rig.frame();
+            CHECK_EQ(raw.buttons, rig.device.buttons);
+            CHECK_EQ(raw.answeredButtons, 0u);
+            CHECK(!rig.pads.reading());
+            rig.wait(16.7);
+        }
+        CHECK(rig.hits.empty());
+        // And where the feeding thread is not wanted, nothing is even offered.
+        rig.frame(false);
+        rig.frame(false);
+        CHECK(!rig.turn());
+        CHECK_EQ(rig.pads.stats().terms, 0u);
+    }
+    // It takes the offer at its next turn, and from then on the frames go by what it saw.
+    {
+        QuickRig rig;
+        rig.map(false, 0, false);
+        rig.frame();
+        CHECK(rig.turn());
+        rig.device.buttons = Minus;
+        siu::RawInput raw = rig.frame();
+        CHECK(rig.pads.reading());
+        CHECK_EQ(rig.pads.stats().terms, 1u);
+        CHECK_EQ(raw.buttons, 0u);  // what the feeding thread saw at its turn, not what the device shows by now
+        rig.wait(5);
+        CHECK(rig.turn());
+        rig.land(1, 300.0f, 400.0f);
+        raw = rig.frame();
+        CHECK_EQ(raw.buttons, Minus);
+        CHECK_EQ(raw.answeredButtons, 0u);  // the pads are not showing: nothing is answered
+        CHECK_EQ(raw.touchCount, 0);
+        rig.wait(5);
+        rig.turn();
+        raw = rig.frame();
+        CHECK_EQ(raw.touchCount, 1);
+        CHECK_EQ(raw.touches[0].id, 1);
+        CHECK_EQ(raw.touches[0].x, 300);
+        CHECK_EQ(raw.touches[0].y, 400);
+        CHECK_EQ(raw.touches[0].quickPad, -1);
+        CHECK(rig.hits.empty());
+        CHECK_EQ(rig.pads.answerCount(), 0);
+    }
+    // What was down when the UI offered is not a new press for the feeding thread: the UI has seen it.
+    {
+        QuickRig rig;
+        rig.map(true, 0, false);
+        rig.device.buttons = A;
+        const siu::Rect pad = siu::padgrid::rect(3);
+        rig.land(4, pad.centerX(), pad.centerY());
+        siu::RawInput raw = rig.frame();
+        CHECK_EQ(raw.buttons, A);
+        rig.device.buttons = A | Down;  // this one comes after the offer...
+        CHECK(rig.turn());
+        CHECK_EQ(rig.hits.size(), 1);  // ...and is the feeding thread's
+        CHECK_EQ(rig.hit(0).pad, 0);
+        raw = rig.frame();
+        CHECK_EQ(raw.buttons, A | Down);
+        CHECK_EQ(raw.answeredButtons, Down);
+        CHECK_EQ(raw.touches[0].quickPad, -1);
+    }
+    // An offer that is taken in the very moment the UI asks for it back: the UI may not read for itself
+    // any more, and has no report yet. For one frame nothing changes.
+    {
+        QuickRig rig;
+        rig.map(true, 0, false);
+        rig.device.buttons = Minus;
+        rig.frame();
+        CHECK(rig.pads.beginTurn());
+        rig.device.buttons = Minus | Down;
+        siu::RawInput raw = rig.frame();
+        CHECK(rig.pads.reading());
+        CHECK_EQ(raw.buttons, Minus);
+        siu::QuickPads::Hit found[siu::QuickPads::kMaxHits];
+        CHECK_EQ(rig.pads.turn(rig.device, rig.time, false, found), 1);
+        raw = rig.frame();
+        CHECK_EQ(raw.buttons, Minus | Down);
+        CHECK_EQ(raw.answeredButtons, Down);
+        CHECK_EQ(rig.pads.answerCount(), 1);
+    }
+    // A feeding thread that stands still loses the reading, and gets it offered again later and later.
+    {
+        QuickRig rig;
+        rig.map(true, 0, false);
+        rig.handOver();
+        CHECK(rig.pads.reading());
+        for (int i = 0; i < 7; ++i) {  // 35 ms without a turn are not standing still yet
+            rig.wait(5);
+            rig.frame();
+        }
+        CHECK(rig.pads.reading());
+        rig.wait(6);
+        rig.device.buttons = Down;
+        siu::RawInput raw = rig.frame();
+        CHECK(!rig.pads.reading());
+        CHECK_EQ(rig.pads.stats().takenBack, 1u);
+        CHECK_EQ(raw.buttons, Down);        // read by the UI itself...
+        CHECK_EQ(raw.answeredButtons, 0u);  // ...and its own to answer
+        CHECK(!rig.turn());                 // it comes back to find that the buttons are not its own any more
+        CHECK(rig.hits.empty());
+        uint64_t backoff = siu::QuickPads::kFirstBackoffNanoseconds;
+        for (uint32_t round = 2; round < 10; ++round) {
+            // No offer until the time is up, then there is one. It is taken...
+            CHECK(rig.comesBackAfter(backoff));
+            CHECK_EQ(rig.pads.stats().terms, round);
+            // ...and the thread stands still again. One frame without news does not say so yet, however
+            // long it took: two do.
+            rig.wait(60);
+            rig.frame();
+            CHECK(rig.pads.reading());
+            rig.wait(1);
+            rig.frame();
+            CHECK(!rig.pads.reading());
+            CHECK_EQ(rig.pads.stats().takenBack, round);
+            backoff = std::min(backoff * 2, siu::QuickPads::kLongestBackoffNanoseconds);
+        }
+        CHECK_EQ(backoff, siu::QuickPads::kLongestBackoffNanoseconds);
+    }
+    // The whole app was put to sleep and wakes up. The first frame finds an old report, but the feeding
+    // thread is as awake as the UI and reports before the next one: nobody stood still.
+    {
+        QuickRig rig;
+        rig.map(true, 0, false);
+        rig.handOver();
+        rig.wait(5);
+        rig.turn();
+        rig.wait(3);
+        rig.frame();
+        rig.wait(600000);  // ten minutes
+        rig.frame();
+        CHECK(rig.pads.reading());
+        rig.wait(4);
+        CHECK(rig.turn());
+        rig.wait(12);
+        rig.frame();
+        CHECK(rig.pads.reading());
+        CHECK_EQ(rig.pads.stats().takenBack, 0u);
+        // Had it not come back, the frame after would have known.
+        rig.wait(600000);
+        rig.frame();
+        CHECK(rig.pads.reading());
+        rig.wait(16);
+        rig.frame();
+        CHECK(!rig.pads.reading());
+        CHECK_EQ(rig.pads.stats().takenBack, 1u);
+    }
+    // A feeding thread that stood still and then read well for a good while is not held to it: the
+    // next time it stands still, the wait starts over.
+    {
+        QuickRig rig;
+        rig.map(true, 0, false);
+        rig.handOver();
+        rig.standStill();
+        CHECK(!rig.pads.reading());
+        CHECK(rig.comesBackAfter(siu::QuickPads::kFirstBackoffNanoseconds));
+        rig.standStill();
+        CHECK(rig.comesBackAfter(2 * siu::QuickPads::kFirstBackoffNanoseconds));
+        rig.standStill();
+        CHECK(rig.comesBackAfter(4 * siu::QuickPads::kFirstBackoffNanoseconds));
+        int turns = 0;
+        for (int i = 0; i < 2100; ++i) {  // ten and a half seconds of turns and frames
+            rig.wait(5);
+            if (rig.turn()) ++turns;
+            if (i % 3 == 2) rig.frame();
+        }
+        CHECK_EQ(turns, 2100);
+        CHECK_EQ(rig.pads.stats().takenBack, 3u);
+        rig.standStill();
+        CHECK_EQ(rig.pads.stats().takenBack, 4u);
+        CHECK(rig.comesBackAfter(siu::QuickPads::kFirstBackoffNanoseconds));
+        rig.standStill();
+        CHECK(rig.comesBackAfter(2 * siu::QuickPads::kFirstBackoffNanoseconds));
+    }
+    // The UI cannot take the reading back in the middle of a turn. It waits for the end of it, and then
+    // it knows what the turn answered: the hit is not answered twice.
+    {
+        QuickRig rig;
+        rig.map(true, 0, false);
+        rig.handOver();
+        rig.device.buttons = Down;
+        CHECK(rig.pads.beginTurn());
+        siu::RawInput raw = rig.frame(false);  // the direct way is about to close
+        CHECK(rig.pads.reading());
+        CHECK_EQ(raw.buttons, 0u);
+        siu::QuickPads::Hit found[siu::QuickPads::kMaxHits];
+        CHECK_EQ(rig.pads.turn(rig.device, rig.time, false, found), 1);
+        raw = rig.frame(false);
+        CHECK(!rig.pads.reading());
+        CHECK_EQ(raw.buttons, Down);
+        CHECK_EQ(raw.answeredButtons, Down);
+        CHECK_EQ(rig.pads.answerCount(), 1);
+        CHECK_EQ(rig.pads.stats().takenBack, 0u);  // it did not stand still: it was sent away
+        siu::Input input;
+        input.update(raw, 1.0 / 60.0);
+        CHECK(!input.pressed(Down));
+        raw = rig.frame(false);
+        CHECK_EQ(raw.answeredButtons, 0u);  // held since the frame before: no press either way
+        CHECK_EQ(rig.pads.answerCount(), 0);
+        input.update(raw, 1.0 / 60.0);
+        CHECK(!input.pressed(Down));
+        CHECK(!rig.turn());
+    }
+    // The same with a finger, and with what the last turn answered after the UI last looked.
+    {
+        QuickRig rig;
+        rig.map(true, 1, false);
+        rig.handOver();
+        const siu::Rect pad = siu::padgrid::rect(9);
+        rig.land(6, pad.centerX(), pad.centerY());
+        rig.device.buttons = A;
+        CHECK(rig.turn());
+        CHECK_EQ(rig.hits.size(), 2);
+        rig.land(7, pad.centerX(), 50.0f);  // this finger lands after the last turn: it is the UI's
+        siu::RawInput raw = rig.frame(false);
+        CHECK(!rig.pads.reading());
+        CHECK_EQ(raw.answeredButtons, A);
+        CHECK_EQ(raw.touchCount, 2);
+        CHECK_EQ(raw.touches[0].quickPad, 16 + 9);
+        CHECK_EQ(raw.touches[1].quickPad, -1);
+        CHECK_EQ(rig.pads.answerCount(), 2);
+        // Wanted again: the feeding thread starts from what the UI has seen, so nothing of this is new.
+        rig.frame();
+        CHECK(rig.turn());
+        raw = rig.frame();
+        CHECK(rig.pads.reading());
+        CHECK_EQ(rig.hits.size(), 2);
+        CHECK_EQ(raw.answeredButtons, 0u);
+        CHECK_EQ(raw.touches[0].quickPad, -1);
+        CHECK_EQ(rig.pads.stats().terms, 2u);
+        CHECK_EQ(rig.pads.stats().hits, 2u);
+    }
+}
+
+void testQuickPadsAnswers() {
+    using namespace siu::Button;
+    namespace grid = siu::padgrid;
+    // The eight buttons play the first eight pads of the bank that shows, and with ZL the next eight.
+    {
+        QuickRig rig;
+        rig.map(true, 0, false);
+        rig.handOver();
+        const uint32_t buttons[8] = {Down, Left, Up, Right, B, Y, X, A};
+        for (int i = 0; i < 8; ++i) {
+            rig.device.buttons = buttons[i];
+            rig.wait(5);
+            rig.turn();
+            CHECK_EQ(rig.hits.size(), i + 1);
+            CHECK_EQ(rig.hit(rig.hits.size() - 1).pad, i);
+            CHECK_EQ(rig.hit(rig.hits.size() - 1).velocity * 100.0f, 100);
+            CHECK(!rig.hit(rig.hits.size() - 1).record);
+            rig.wait(5);
+            rig.turn();  // still held: no second hit
+            CHECK_EQ(rig.hits.size(), i + 1);
+            const siu::RawInput raw = rig.frame();
+            CHECK_EQ(raw.answeredButtons, buttons[i]);
+            CHECK_EQ(rig.pads.answerCount(), 1);
+            CHECK_EQ(rig.pads.answer(0).pad, i);
+            CHECK(!rig.pads.answer(0).erase);
+            rig.device.buttons = 0;
+            rig.wait(5);
+            rig.turn();
+            CHECK_EQ(rig.frame().answeredButtons, 0u);
+            CHECK_EQ(rig.pads.answerCount(), 0);
+        }
+        rig.hits.clear();
+        rig.map(true, 2, false);
+        rig.device.buttons = ZL;
+        rig.turn();
+        rig.device.buttons = ZL | Y | Down;  // two at once
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 2);
+        CHECK_EQ(rig.hit(0).pad, 2 * 16 + 8 + 0);
+        CHECK_EQ(rig.hit(1).pad, 2 * 16 + 8 + 5);
+        rig.device.buttons = Y | Down | A;  // ZL lets go: the two that are held stay answered, the new one is pad 8
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 3);
+        CHECK_EQ(rig.hit(2).pad, 2 * 16 + 7);
+        CHECK_EQ(rig.frame().answeredButtons, Y | Down | A);
+        // Other buttons are passed on and never answered.
+        rig.device.buttons = Plus | Minus | L | R | StickL | StickR | ZR;
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 3);
+        const siu::RawInput raw = rig.frame();
+        CHECK_EQ(raw.buttons, Plus | Minus | L | R | StickL | StickR | ZR);
+        CHECK_EQ(raw.answeredButtons, 0u);
+        rig.device.buttons = 0;
+        rig.turn();
+        rig.frame();
+        // The last bank and the last pad: 64 pads, counted from 0.
+        rig.map(true, 3, false);
+        rig.device.buttons = ZL;
+        rig.turn();
+        rig.device.buttons = ZL | A;
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 4);
+        CHECK_EQ(rig.hit(rig.hits.size() - 1).pad, siu::kNumPads - 1);
+        rig.map(true, 7, false);  // a bank that is not there is one that is
+        rig.device.buttons = 0;
+        rig.turn();
+        rig.device.buttons = Down;
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 5);
+        CHECK_EQ(rig.hit(rig.hits.size() - 1).pad, 3 * 16);
+    }
+    // While the pads do not show, a press is passed on untouched. The moment they show, it is a hit:
+    // what counts is what the UI last said when the press is found.
+    {
+        QuickRig rig;
+        rig.map(false, 0, false);
+        rig.handOver();
+        rig.device.buttons = B;
+        rig.turn();
+        siu::RawInput raw = rig.frame();
+        CHECK_EQ(raw.buttons, B);
+        CHECK_EQ(raw.answeredButtons, 0u);
+        CHECK(rig.hits.empty());
+        rig.map(true, 0, false);
+        rig.turn();  // held since before: it stays the UI's
+        CHECK(rig.hits.empty());
+        rig.device.buttons = 0;
+        rig.turn();
+        rig.device.buttons = B;
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 1);
+        rig.map(false, 0, false);
+        rig.device.buttons = B | X;
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 1);
+        raw = rig.frame();
+        CHECK_EQ(raw.answeredButtons, B);  // the hit that sounded stays answered, whatever shows now
+        CHECK_EQ(rig.pads.answerCount(), 1);
+    }
+    // ZL and ZR together clear a pad's track. That is the UI's to do: it is told, and nothing sounds.
+    {
+        QuickRig rig;
+        rig.map(true, 1, false);
+        rig.handOver();
+        rig.device.buttons = ZL | ZR;
+        rig.turn();
+        rig.device.buttons = ZL | ZR | B;
+        const siu::Rect pad = grid::rect(2);
+        rig.land(1, pad.centerX(), pad.centerY());
+        rig.turn();
+        CHECK(rig.hits.empty());
+        const siu::RawInput raw = rig.frame();
+        CHECK_EQ(raw.answeredButtons, B);
+        CHECK_EQ(raw.touches[0].quickPad, 16 + 2);
+        CHECK_EQ(rig.pads.answerCount(), 2);
+        CHECK_EQ(rig.pads.answer(0).pad, 16 + 8 + 4);  // with ZL held the buttons are the second eight
+        CHECK(rig.pads.answer(0).erase);
+        CHECK_EQ(rig.pads.answer(1).pad, 16 + 2);
+        CHECK(rig.pads.answer(1).erase);
+        CHECK_EQ(rig.pads.stats().clears, 2u);
+        CHECK_EQ(rig.pads.stats().hits, 0u);
+    }
+    // Recording. A hit goes into the pattern when ZR is held without ZL, or record is latched on, and
+    // the feeding thread starts it only if the UI has the recording armed to match. If not, the hit
+    // is the UI's: it sounds a frame later, and the take begins as it should.
+    {
+        struct Case {
+            bool latch;
+            uint32_t held;
+            bool armed;
+            int hits;
+            bool record;
+        };
+        const Case cases[] = {
+            {false, 0u, false, 1, false},      // no recording anywhere
+            {false, ZR, true, 1, true},        // ZR held, and the UI knows
+            {false, ZR, false, 0, false},      // ZR went down within this frame: the UI does not know yet
+            {false, 0u, true, 0, false},       // ZR was let go within this frame
+            {true, 0u, true, 1, true},         // latched
+            {true, 0u, false, 0, false},       // latched within this frame
+            {false, ZL, false, 1, false},      // ZL alone is the second eight pads
+            {true, ZL, true, 1, true},         // and does not stand in the way of a latch
+            {false, ZL | ZR, true, 0, false},  // both: that clears, whatever is armed
+            {true, ZL | ZR, false, 0, false},
+        };
+        for (const Case& test : cases) {
+            QuickRig rig;
+            rig.map(true, 0, test.latch);
+            rig.recording = test.armed;
+            rig.device.buttons = test.held;
+            rig.handOver();
+            rig.device.buttons = test.held | X;
+            const siu::Rect pad = grid::rect(12);
+            rig.land(3, pad.centerX(), pad.centerY());
+            rig.turn();
+            CHECK_EQ(rig.hits.size(), test.hits * 2);
+            for (const siu::QuickPads::Hit& found : rig.hits) CHECK(found.record == test.record);
+            const bool cleared = (test.held & (ZL | ZR)) == (ZL | ZR);
+            const siu::RawInput raw = rig.frame();
+            CHECK_EQ(raw.answeredButtons, test.hits || cleared ? X : 0u);
+            CHECK_EQ(raw.touches[0].quickPad, test.hits || cleared ? 12 : -1);
+        }
+    }
+    // A finger plays the pad it lands on, louder in the middle. Where it goes afterwards plays nothing.
+    {
+        QuickRig rig;
+        rig.map(true, 1, false);
+        rig.handOver();
+        const siu::Rect pad = grid::rect(5), other = grid::rect(10);
+        rig.land(11, pad.centerX(), pad.centerY());
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 1);
+        CHECK_EQ(rig.hit(0).pad, 16 + 5);
+        CHECK_EQ(rig.hit(0).velocity * 100.0f, 100);
+        rig.device.touches[0].x = other.centerX();  // it slides to another pad
+        rig.device.touches[0].y = other.centerY();
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 1);
+        siu::RawInput raw = rig.frame();
+        CHECK_EQ(raw.touches[0].quickPad, 16 + 5);
+        CHECK_EQ(raw.touches[0].x, other.centerX());
+        // A second finger near the edge of that pad.
+        rig.land(12, other.x + 3.0f, other.centerY());
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 2);
+        CHECK_EQ(rig.hit(1).pad, 16 + 10);
+        CHECK(rig.hit(1).velocity < 0.5f);
+        CHECK(rig.hit(1).velocity == grid::velocityAt(10, other.x + 3.0f, other.centerY()));
+        raw = rig.frame();
+        CHECK_EQ(raw.touchCount, 2);
+        CHECK_EQ(raw.touches[1].quickPad, 16 + 10);
+        CHECK_EQ(rig.pads.answerCount(), 1);
+        // It lifts and lands again: a new hit. The other one is still the finger of the pad it landed on.
+        rig.lift(12);
+        rig.turn();
+        rig.land(12, other.centerX(), other.centerY());
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 3);
+        CHECK_EQ(rig.hit(2).pad, 16 + 10);
+        raw = rig.frame();
+        CHECK_EQ(raw.touchCount, 2);
+        for (int i = 0; i < 2; ++i) CHECK_EQ(raw.touches[i].quickPad, raw.touches[i].id == 11 ? 16 + 5 : 16 + 10);
+        // More fingers than there is room for are not there.
+        rig.device.touchCount = siu::kMaxTouches + 5;
+        rig.turn();
+        CHECK_EQ(rig.frame().touchCount, siu::kMaxTouches);
+        rig.device.touchCount = -3;
+        rig.turn();
+        CHECK_EQ(rig.frame().touchCount, 0);
+    }
+    // Every finger and every button at once: there is room for all of them.
+    {
+        QuickRig rig;
+        rig.map(true, 0, false);
+        rig.handOver();
+        rig.device.buttons = Down | Left | Up | Right | B | Y | X | A;
+        for (int i = 0; i < siu::kMaxTouches; ++i) {
+            const siu::Rect pad = grid::rect(i);
+            rig.land(20 + i, pad.centerX(), pad.centerY());
+        }
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), siu::QuickPads::kMaxHits);
+        const siu::RawInput raw = rig.frame();
+        CHECK_EQ(rig.pads.answerCount(), 16);  // the UI is told about the latest sixteen...
+        CHECK_EQ(rig.pads.stats().hits, 18u);  // ...and knows that there were more
+        CHECK_EQ(raw.answeredButtons, rig.device.buttons);
+        for (int i = 0; i < siu::kMaxTouches; ++i) CHECK_EQ(raw.touches[i].quickPad, i);
+    }
+    // The UI is told about every answer once, also when it is slow, up to the sixteen latest.
+    {
+        QuickRig rig;
+        rig.map(true, 0, false);
+        rig.handOver();
+        for (int i = 0; i < 5; ++i) {
+            rig.device.buttons = Up;
+            rig.turn();
+            rig.device.buttons = 0;
+            rig.turn();
+        }
+        rig.frame();
+        CHECK_EQ(rig.pads.answerCount(), 5);
+        rig.frame();
+        CHECK_EQ(rig.pads.answerCount(), 0);
+        for (int i = 0; i < 40; ++i) {
+            rig.device.buttons = i % 2 ? Up : Left;
+            rig.turn();
+            rig.device.buttons = 0;
+            rig.turn();
+        }
+        rig.frame();
+        CHECK_EQ(rig.pads.answerCount(), 16);
+        CHECK_EQ(rig.pads.answer(0).pad, 1);
+        CHECK_EQ(rig.pads.answer(15).pad, 2);
+        CHECK_EQ(rig.pads.stats().hits, 45u);
+        CHECK_EQ(rig.hits.size(), 45);
+    }
+    // How much sooner. A hit counts as sooner than a frame could have had it when the press came after
+    // the frame before had looked: when the feeding thread's own look before the hit was no earlier.
+    {
+        QuickRig rig;
+        rig.map(true, 0, false);
+        rig.handOver();
+        rig.wait(16);
+        rig.frame();  // the frame before
+        rig.wait(2);
+        rig.turn();  // a look after that frame: nothing yet
+        rig.device.buttons = Down;
+        rig.wait(5);
+        rig.turn();  // the hit, 7 ms after the frame
+        rig.wait(9.7);
+        rig.frame();  // the next frame, 16.7 ms after the one before: it would have found the hit only now
+        CHECK_EQ(rig.pads.stats().hits, 1u);
+        CHECK_EQ(rig.pads.stats().sooner, 1u);
+        CHECK_EQ(rig.pads.stats().soonerSum, 9700u);
+        CHECK_EQ(rig.pads.stats().soonest, 9700u);
+
+        // The frame before looked between the two looks of the feeding thread: nobody can tell whether it
+        // would have seen the press. That hit is counted, but not as sooner.
+        rig.device.buttons = 0;
+        rig.wait(1.3);
+        rig.turn();
+        rig.wait(4);
+        rig.frame();
+        rig.device.buttons = Down;
+        rig.wait(1);
+        rig.turn();
+        rig.wait(15.7);
+        rig.frame();
+        CHECK_EQ(rig.pads.stats().hits, 2u);
+        CHECK_EQ(rig.pads.stats().sooner, 1u);
+
+        // A slow frame: the hit would have waited for all of it.
+        rig.device.buttons = 0;
+        rig.wait(1);
+        rig.turn();
+        rig.device.buttons = Down;
+        rig.wait(5);
+        rig.turn();
+        rig.wait(71);
+        rig.frame();
+        CHECK_EQ(rig.pads.stats().sooner, 2u);
+        CHECK_EQ(rig.pads.stats().soonest, 71000u);
+        CHECK_EQ(rig.pads.stats().soonerSum, 80700u);
+    }
+}
+
+// What a hit means is the UI's to say, and other presses change it. A hit that comes after such a press
+// waits for the UI, the way every hit did before: the feeding thread answers again when the UI has caught
+// up with all of it.
+void testQuickPadsWhatComesFirst() {
+    using namespace siu::Button;
+    namespace grid = siu::padgrid;
+    // The next bank, and a hit right after it, before any frame: the hit is the UI's, and plays the new bank.
+    {
+        QuickRig rig;
+        rig.map(true, 0, false);
+        rig.handOver();
+        rig.device.buttons = R;
+        rig.turn();
+        rig.device.buttons = R | A;
+        rig.turn();
+        CHECK(rig.hits.empty());
+        siu::RawInput raw = rig.read();
+        CHECK_EQ(raw.buttons, R | A);
+        CHECK_EQ(raw.answeredButtons, 0u);  // both are the UI's: first the bank, then the hit on it
+        CHECK_EQ(rig.pads.answerCount(), 0);
+        // In the middle of that frame, before the UI is done with it, nothing has changed.
+        rig.device.buttons = R | A | B;
+        rig.turn();
+        CHECK(rig.hits.empty());
+        rig.bank = 1;
+        rig.done();
+        // B was left to the UI as well, so the UI has to get to that one before another may sound.
+        rig.device.buttons = R | A | B | X;
+        rig.turn();
+        CHECK(rig.hits.empty());
+        raw = rig.frame();
+        CHECK_EQ(raw.buttons, R | A | B | X);
+        CHECK_EQ(raw.answeredButtons, 0u);
+        // Now it has caught up, and the next hit is on the new bank at once.
+        rig.device.buttons = R | A | B | X | Y;
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 1);
+        CHECK_EQ(rig.hit(0).pad, 16 + 5);
+        CHECK_EQ(rig.frame().answeredButtons, Y);
+    }
+    // Such a press and a hit in one look, and a button that is let go: the UI may act on that as well.
+    {
+        QuickRig rig;
+        rig.map(true, 0, false);
+        rig.handOver();
+        rig.device.buttons = L | Down;
+        rig.turn();
+        CHECK(rig.hits.empty());
+        siu::RawInput raw = rig.frame();
+        CHECK_EQ(raw.buttons, L | Down);
+        CHECK_EQ(raw.answeredButtons, 0u);
+        rig.device.buttons = Down;  // L is let go
+        rig.turn();
+        rig.device.buttons = Down | Up;
+        rig.turn();
+        CHECK(rig.hits.empty());
+        rig.frame();
+        rig.device.buttons = Down | Up | Left;
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 1);
+        CHECK_EQ(rig.hit(0).pad, 1);
+        // A pad button that is let go is nothing the UI acts on.
+        rig.device.buttons = Left;
+        rig.turn();
+        rig.device.buttons = Left | Right;
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 2);
+        CHECK_EQ(rig.hit(1).pad, 3);
+    }
+    // ZL and ZR are part of a hit. They hold nothing up: the feeding thread reads off them what they mean.
+    {
+        QuickRig rig;
+        rig.map(true, 0, false);
+        rig.handOver();
+        rig.device.buttons = ZL;
+        rig.turn();
+        rig.device.buttons = ZL | B;
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 1);
+        CHECK_EQ(rig.hit(0).pad, 8 + 4);
+        rig.device.buttons = 0;
+        rig.turn();
+        rig.device.buttons = A;
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 2);
+        CHECK_EQ(rig.hit(1).pad, 7);
+        rig.frame();
+        rig.device.buttons = ZL | ZR;  // both, and then a pad: that clears the pad's track
+        rig.turn();
+        rig.device.buttons = ZL | ZR | X;
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 2);
+        rig.frame();
+        CHECK_EQ(rig.pads.answerCount(), 1);
+        CHECK(rig.pads.answer(0).erase);
+        CHECK_EQ(rig.pads.answer(0).pad, 8 + 6);
+    }
+    // Fingers. One that lands off the pads is the UI's, and so is a hit in the same look.
+    {
+        QuickRig rig;
+        rig.map(true, 0, false);
+        rig.handOver();
+        const siu::Rect pad = grid::rect(5), other = grid::rect(10);
+        rig.land(1, 500.0f, 60.0f);  // on the bar above the pads
+        rig.land(2, pad.centerX(), pad.centerY());
+        rig.turn();
+        CHECK(rig.hits.empty());
+        siu::RawInput raw = rig.frame();
+        CHECK_EQ(raw.touchCount, 2);
+        CHECK_EQ(raw.touches[0].quickPad, -1);
+        CHECK_EQ(raw.touches[1].quickPad, -1);
+        // The UI has caught up: a finger on a pad is a hit again.
+        rig.land(3, other.centerX(), other.centerY());
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 1);
+        CHECK_EQ(rig.hit(0).pad, 10);
+        raw = rig.frame();
+        CHECK_EQ(raw.touches[2].quickPad, 10);
+        // A finger that leaves a pad holds nothing up, whoever answered its landing...
+        rig.lift(2);
+        rig.turn();
+        rig.lift(3);
+        rig.turn();
+        rig.land(4, pad.centerX(), pad.centerY());
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 2);
+        CHECK_EQ(rig.hit(1).pad, 5);
+        // ...but the one that leaves the bar does: the UI may act on that.
+        rig.lift(1);
+        rig.turn();
+        rig.land(5, other.centerX(), other.centerY());
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 2);
+        raw = rig.frame();
+        for (int i = 0; i < raw.touchCount; ++i) CHECK_EQ(raw.touches[i].quickPad, raw.touches[i].id == 4 ? 5 : -1);
+        rig.land(6, other.centerX(), other.centerY());
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 3);
+        CHECK_EQ(rig.hit(2).pad, 10);
+    }
+    // A finger that was down when the feeding thread took over may be anywhere: when it leaves, the UI
+    // is asked first. And while the pads do not show, every finger is one of those.
+    {
+        QuickRig rig;
+        rig.map(true, 0, false);
+        const siu::Rect pad = grid::rect(5);
+        rig.land(1, pad.centerX(), pad.centerY());
+        rig.handOver();
+        rig.lift(1);
+        rig.turn();
+        rig.device.buttons = A;
+        rig.turn();
+        CHECK(rig.hits.empty());
+        rig.frame();
+        rig.map(false, 0, false);
+        rig.land(2, pad.centerX(), pad.centerY());  // on another screen, where a pad would be
+        rig.turn();
+        rig.frame();
+        rig.map(true, 0, false);  // the pads show again, by themselves
+        rig.lift(2);
+        rig.turn();
+        rig.device.buttons = A | B;
+        rig.turn();
+        CHECK(rig.hits.empty());
+        rig.frame();
+        rig.device.buttons = A | B | X;
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 1);
+    }
+    // A hit that was left to the UI is not overtaken by the next one. ZR goes down and a pad right after:
+    // the UI has not armed the recording when that hit is found, so it is the UI's. A frame that began
+    // before arms it. The next hit could be recorded now, but it would sound before the one that waits.
+    {
+        QuickRig rig;
+        rig.map(true, 0, false);
+        rig.handOver();
+        rig.device.buttons = ZR;
+        rig.turn();
+        rig.read();  // this frame sees ZR, and nothing of the hit that follows
+        rig.device.buttons = ZR | Down;
+        rig.turn();
+        CHECK(rig.hits.empty());
+        rig.recording = true;
+        rig.done();
+        rig.device.buttons = ZR | Down | Up;
+        rig.turn();
+        CHECK(rig.hits.empty());
+        const siu::RawInput raw = rig.frame();
+        CHECK_EQ(raw.buttons, ZR | Down | Up);
+        CHECK_EQ(raw.answeredButtons, 0u);  // the UI plays both, in its own time and in their order
+        rig.device.buttons = ZR | Down | Up | Left;
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 1);
+        CHECK_EQ(rig.hit(0).pad, 1);
+        CHECK(rig.hit(0).record);
+    }
+    // When the reading is handed over, the UI is in the middle of a frame: it has seen what it offers,
+    // and has not acted on it yet. Until it has, a hit is not the feeding thread's.
+    {
+        QuickRig rig;
+        rig.map(true, 2, false);
+        rig.device.buttons = R;
+        rig.read();         // the frame that offers: it has seen R, and the bank is still the old one
+        CHECK(rig.turn());  // the offer is taken at once
+        rig.device.buttons = R | A;
+        rig.turn();
+        CHECK(rig.hits.empty());  // not on the old bank
+        rig.bank = 3;
+        rig.done();
+        siu::RawInput raw = rig.frame();
+        CHECK_EQ(raw.buttons, R | A);
+        CHECK_EQ(raw.answeredButtons, 0u);
+        rig.device.buttons = R | A | B;
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 1);
+        CHECK_EQ(rig.hit(0).pad, 3 * 16 + 4);
+        // The same after the reading went back and forth: what the UI said for the offer before says
+        // nothing about this one.
+        rig.frame();
+        rig.frame(false);
+        CHECK(!rig.pads.reading());
+        rig.device.buttons = R | A | B | L;
+        rig.read();
+        CHECK(rig.turn());
+        rig.device.buttons = R | A | B | L | X;
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 1);
+        rig.bank = 2;
+        rig.done();
+        rig.frame();
+        rig.device.buttons = R | A | B | L | X | Y;
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 2);
+        CHECK_EQ(rig.hit(1).pad, 2 * 16 + 5);
+        // And what the feeding thread was waiting for then is forgotten with the next offer: once the UI
+        // is done with the frame that offers, the first hit is the feeding thread's.
+        for (int i = 0; i < 6; ++i) {
+            rig.device.buttons ^= Plus;
+            rig.turn();
+        }
+        rig.frame();
+        rig.frame(false);
+        CHECK(!rig.pads.reading());
+        rig.frame();
+        CHECK(rig.turn());
+        rig.device.buttons |= Up;
+        rig.turn();
+        CHECK_EQ(rig.hits.size(), 3);
+        CHECK_EQ(rig.hit(2).pad, 2 * 16 + 2);
+    }
+}
+
+// A world for the two threads of app/quick_pads.h: buttons and fingers that go down and come up on their
+// own, a UI thread that takes a frame every 16 ms or so, and a feeding thread that takes a turn every
+// 5 ms. Both are held up now and then, and they take their steps in whatever order chance has it. The
+// pads show and do not show, and the feeding thread is wanted and not wanted. Whenever a button or a
+// finger goes down, exactly one thing has to come of it: a hit that the feeding thread starts, or
+// whatever the UI makes of a press, on the pads or on another screen. And one button and every finger
+// beside the pads ask for the next bank: a hit that comes after that has to play it.
+struct QuickWorld {
+    static constexpr int kButtons = siu::padgrid::kNumButtons;
+    static constexpr int kFingers = 3;
+    static constexpr int kBankButton = kButtons + kFingers;  // the source that is the button for the next bank
+    static constexpr int kSources = kBankButton + 1;
+    static constexpr uint64_t kMs = 1000000ull;
+
+    QuickWorld(uint32_t seed, double stallChance, double unwantedChance)
+        : noise(seed), stalls(stallChance), unwanted(unwantedChance) {
+        for (Source& source : sources) source.changesAt = now + between(100, 900) * kMs;
+    }
+
+    // ---- Chance ----
+    uint32_t noise;
+    double random() {  // 0 to 1
+        noise = noise * 1664525u + 1013904223u;
+        return static_cast<double>(noise >> 8) / 16777216.0;
+    }
+    uint64_t between(int low, int high) {
+        return static_cast<uint64_t>(low + static_cast<int>(random() * (high - low + 1)));
+    }
+    // Between two steps of one thread: mostly no time at all, sometimes a few milliseconds.
+    uint64_t lag() { return random() < 0.7 ? 0 : between(1, 3) * kMs; }
+
+    // ---- The device ----
+    struct Press {
+        uint64_t at = 0;
+        bool asksForBank = false;  // not a hit: the next bank
+    };
+    struct Effect {
+        uint64_t at = 0;
+        int bank = -1;  // the bank a hit played, -1 where nothing played
+    };
+    struct Source {
+        bool down = false;
+        uint64_t changesAt = 0;
+        float x = 0.0f, y = 0.0f;  // a finger: where it is
+        std::vector<Press> downs;  // when it went down
+        std::vector<Effect> came;  // what came of that, and when
+    };
+    Source sources[kSources];
+    std::vector<uint64_t> bankAsked;  // when the next bank was asked for
+    uint64_t now = 1000 * kMs;
+    bool settling = false;  // towards the end nothing goes down any more
+
+    void moveDevice() {
+        for (int index = 0; index < kSources; ++index) {
+            Source& source = sources[index];
+            if (now < source.changesAt) continue;
+            // Long enough down and up that whoever reads cannot miss it, even when held up.
+            source.changesAt = now + between(260, 700) * kMs;
+            if (!source.down && settling) continue;
+            source.down = !source.down;
+            if (!source.down) continue;
+            Press press;
+            press.at = now;
+            press.asksForBank = index == kBankButton;
+            if (index >= kButtons && index < kBankButton) {
+                // A finger lands on one of the two pads that are its own, or beside the pads.
+                const int finger = index - kButtons;
+                const siu::Rect pad = siu::padgrid::rect(8 + finger + (random() < 0.5 ? 4 : 0));
+                source.x = pad.centerX() + static_cast<float>(random() - 0.5) * pad.w * 0.8f;
+                press.asksForBank = random() < 0.2;
+                source.y =
+                    press.asksForBank ? 60.0f : pad.centerY() + static_cast<float>(random() - 0.5) * pad.h * 0.8f;
+            }
+            if (press.asksForBank) bankAsked.push_back(now);
+            source.downs.push_back(press);
+        }
+    }
+
+    template <typename Reading>
+    void read(Reading& reading) const {
+        reading.buttons = 0;
+        reading.touchCount = 0;
+        for (int index = 0; index < kSources; ++index) {
+            if (!sources[index].down) continue;
+            if (index == kBankButton) {
+                reading.buttons |= siu::Button::R;
+            } else if (index < kButtons) {
+                reading.buttons |= siu::padgrid::kButtons[index];
+            } else {
+                siu::RawInput::Point& point = reading.touches[reading.touchCount++];
+                point.id = 40 + index;
+                point.x = sources[index].x;
+                point.y = sources[index].y;
+            }
+        }
+    }
+
+    // ---- The two threads ----
+    siu::QuickPads pads;
+    double stalls;    // how often the feeding thread stands still
+    double unwanted;  // how often the direct way closes or opens
+    int fastHits = 0, slowHits = 0, others = 0, banks = 0;
+
+    int uiStep = 0;
+    uint64_t uiAt = 0;
+    siu::RawInput raw;
+    siu::Input input;
+    bool wanted = true;
+    bool padsShow = true;
+    int bank = 0;  // the UI's: how many times the next bank was asked for, as far as it knows
+
+    int feedStep = 0;
+    uint64_t feedAt = 0, feedWoke = 0;
+    siu::QuickSample sample;
+
+    void came(int source, int playedBank) {
+        Effect effect;
+        effect.at = now;
+        effect.bank = playedBank;
+        sources[source].came.push_back(effect);
+    }
+
+    void stepUi() {
+        switch (uiStep) {
+            case 0:  // the frame begins
+                if (random() < unwanted) wanted = !wanted;
+                pads.beforeRead(now, wanted);
+                uiStep = 1;
+                uiAt = now + lag();
+                break;
+            case 1:  // it reads the device
+                raw = siu::RawInput();
+                read(raw);
+                uiStep = 2;
+                uiAt = now + lag();
+                break;
+            case 2:  // it does what the app does with it: first what is not a hit, then the hits
+                pads.afterRead(raw);
+                input.update(raw, 1.0 / 60.0);
+                if (input.pressed(siu::Button::R)) {
+                    came(kBankButton, -1);
+                    ++bank;
+                    ++banks;
+                }
+                for (const siu::Touch& touch : input.touches()) {
+                    if (!touch.began || touch.quickPad >= 0 || touch.y > 100.0f) continue;
+                    came(touch.id - 40, -1);
+                    ++bank;
+                    ++banks;
+                }
+                for (int index = 0; index < kButtons; ++index) {
+                    if (!input.pressed(siu::padgrid::kButtons[index])) continue;
+                    came(index, padsShow ? bank % siu::kNumBanks : -1);
+                    ++(padsShow ? slowHits : others);
+                }
+                for (const siu::Touch& touch : input.touches()) {
+                    if (!touch.began || touch.quickPad >= 0 || touch.y <= 100.0f) continue;
+                    came(touch.id - 40, padsShow ? bank % siu::kNumBanks : -1);
+                    ++(padsShow ? slowHits : others);
+                }
+                if (random() < 0.03) padsShow = !padsShow;  // by itself, the way a panel opens when its time has come
+                uiStep = 3;
+                uiAt = now + lag();
+                break;
+            default:  // and when all of that is done, it says so
+                pads.caughtUp(padsShow, bank, false);
+                uiStep = 0;
+                uiAt = now + (random() < 0.03 ? between(40, 110) : between(14, 18)) * kMs;  // a slow frame now and then
+                break;
+        }
+    }
+
+    void stepFeed() {
+        switch (feedStep) {
+            case 0:  // a tick wakes it
+                feedWoke = now;
+                if (pads.beginTurn()) {
+                    feedStep = 1;
+                    feedAt = now + lag();
+                } else {
+                    feedAt = now + 5 * kMs;
+                }
+                break;
+            case 1:  // it reads the device
+                read(sample);
+                feedStep = 2;
+                feedAt = now + lag();
+                break;
+            default: {  // and answers what it found
+                siu::QuickPads::Hit hits[siu::QuickPads::kMaxHits];
+                const int count = pads.turn(sample, feedWoke, false, hits);
+                for (int i = 0; i < count; ++i) {
+                    // The buttons play pads 1-8 of the bank, and finger n one of its pads 9+n and 13+n.
+                    const int index = hits[i].pad % siu::kPadsPerBank;
+                    came(index < kButtons ? index : kButtons + (index - 8) % 4, hits[i].pad / siu::kPadsPerBank);
+                    ++fastHits;
+                }
+                feedStep = 0;
+                feedAt = std::max(now + kMs, feedWoke + 5 * kMs);
+                if (random() < stalls) feedAt += between(30, 400) * kMs;  // it stands still
+                break;
+            }
+        }
+    }
+
+    void run(uint64_t milliseconds) {
+        const uint64_t end = now + milliseconds * kMs;
+        while (now < end) {
+            settling = now + 2000 * kMs > end;
+            moveDevice();
+            // Whoever is due takes a step. When both are, chance says who goes first, step by step.
+            while (now >= uiAt || now >= feedAt) {
+                const bool ui = now >= uiAt && (now < feedAt || random() < 0.5);
+                if (ui) {
+                    stepUi();
+                } else {
+                    stepFeed();
+                }
+            }
+            now += kMs;
+        }
+    }
+
+    // How many times the next bank had been asked for by this time.
+    int banksBy(uint64_t time) const {
+        return static_cast<int>(std::upper_bound(bankAsked.begin(), bankAsked.end(), time) - bankAsked.begin());
+    }
+
+    // How many presses had not exactly one thing come of them, in time.
+    int wrong() const {
+        int count = 0;
+        for (const Source& source : sources) {
+            if (source.came.size() != source.downs.size()) {
+                ++count;
+                continue;
+            }
+            for (size_t i = 0; i < source.downs.size(); ++i) {
+                const bool before = source.came[i].at < source.downs[i].at;
+                const bool after = i + 1 < source.downs.size() && source.came[i].at >= source.downs[i + 1].at;
+                if (before || after) ++count;
+            }
+        }
+        return count;
+    }
+    // How many hits played a bank that was not the one to play: the bank that was asked for when the press
+    // came, or one that was asked for before the hit sounded.
+    int wrongBank() const {
+        int count = 0;
+        for (const Source& source : sources) {
+            for (size_t i = 0; i < source.downs.size() && i < source.came.size(); ++i) {
+                if (source.came[i].bank < 0) continue;
+                if (source.downs[i].asksForBank) {
+                    ++count;  // that was no hit at all
+                    continue;
+                }
+                bool right = false;
+                for (int asked = banksBy(source.downs[i].at); asked <= banksBy(source.came[i].at); ++asked) {
+                    right = right || asked % siu::kNumBanks == source.came[i].bank;
+                }
+                if (!right) ++count;
+            }
+        }
+        return count;
+    }
+    size_t presses() const {
+        size_t count = 0;
+        for (const Source& source : sources) count += source.downs.size();
+        return count;
+    }
+};
+
+void testQuickPadsEveryPressOnce() {
+    struct Kind {
+        double stalls, unwanted;
+    };
+    // A feeding thread that never stands still, one that is sent away and called back all the time, one
+    // that stands still now and then, and one that does little else.
+    const Kind kinds[] = {{0.0, 0.0}, {0.0, 0.02}, {0.002, 0.005}, {0.05, 0.01}};
+    int terms = 0, takenBack = 0, fastHits = 0, slowHits = 0, others = 0, banks = 0;
+    for (const Kind& kind : kinds) {
+        for (uint32_t seed = 1; seed <= 6; ++seed) {
+            QuickWorld world(seed * 7919u, kind.stalls, kind.unwanted);
+            world.run(120000);
+            CHECK_EQ(world.wrong(), 0);
+            CHECK_EQ(world.wrongBank(), 0);
+            CHECK(world.presses() > 1000);
+            // Every hit the feeding thread started, the UI was told about.
+            CHECK_EQ(world.pads.stats().hits, world.fastHits);
+            CHECK_EQ(world.fastHits + world.slowHits + world.others + world.banks, world.presses());
+            CHECK_EQ(world.banks, world.bankAsked.size());
+            if (kind.stalls == 0.0 && kind.unwanted == 0.0) {
+                // Left alone, the feeding thread reads from its first turn on, and never loses the reading.
+                CHECK_EQ(world.pads.stats().terms, 1u);
+                CHECK_EQ(world.pads.stats().takenBack, 0u);
+                CHECK(world.fastHits > world.slowHits);
+            }
+            terms += static_cast<int>(world.pads.stats().terms);
+            takenBack += static_cast<int>(world.pads.stats().takenBack);
+            fastHits += world.fastHits;
+            slowHits += world.slowHits;
+            others += world.others;
+            banks += world.banks;
+        }
+    }
+    // All of it did happen: hits from both threads, presses on other screens, other banks, and the reading
+    // going back and forth, both when the feeding thread stood still and when it was sent away.
+    CHECK(terms > 400);
+    CHECK(takenBack > 40);
+    CHECK(fastHits > 5000);
+    CHECK(slowHits > 3000);
+    CHECK(others > 5000);
+    CHECK(banks > 3000);
+}
+
+// The same with two real threads that run as fast as they can, and buttons that move only when the move
+// before has been looked at by whoever reads, and the UI has done what it asks for. Nothing is left to
+// chance but the order in which the threads get to their steps, and that is the point: whatever it is,
+// every press has exactly one thing come of it, and every hit plays the bank that shows.
+void testQuickPadsTwoThreads() {
+    namespace grid = siu::padgrid;
+    struct World {
+        siu::QuickPads pads;
+        std::atomic<uint32_t> buttons{0};
+        std::atomic<uint64_t> moves{0};       // how many times the buttons have changed
+        std::atomic<uint64_t> feedTurned{0};  // the feeding thread has finished a turn that began after this many
+        std::atomic<uint64_t> uiSaw{0};       // and the UI is done with a look that is later than this many
+        std::atomic<bool> wanted{true};
+        std::atomic<bool> stop{false};
+    };
+    World world;
+    // Per pad of the first eight of each bank: hits the feeding thread started, hits the UI made, and presses.
+    long fast[siu::kNumPads] = {}, slow[siu::kNumPads] = {}, downs[siu::kNumPads] = {};
+    long theirs = 0, mine = 0;
+
+    std::thread feed([&world, &fast] {
+        uint32_t noise = 11;
+        while (!world.stop.load()) {
+            const uint64_t moves = world.moves.load();
+            if (world.pads.beginTurn()) {
+                siu::QuickSample sample;
+                sample.buttons = world.buttons.load();
+                siu::QuickPads::Hit hits[siu::QuickPads::kMaxHits];
+                const int count = world.pads.turn(sample, 0, false, hits);
+                for (int i = 0; i < count; ++i) ++fast[hits[i].pad];
+                world.feedTurned.store(moves);
+            }
+            noise = noise * 1664525u + 1013904223u;
+            if ((noise >> 24) < 96) std::this_thread::yield();
+        }
+    });
+    std::thread ui([&world, &slow, &theirs, &mine] {
+        uint32_t noise = 5;
+        siu::Input input;
+        bool padsShow = true;
+        int bank = 0;
+        while (!world.stop.load()) {
+            const uint64_t moves = world.moves.load();
+            const uint64_t feedTurned = world.feedTurned.load();
+            world.pads.beforeRead(0, world.wanted.load());
+            siu::RawInput raw;
+            raw.buttons = world.buttons.load();
+            world.pads.afterRead(raw);
+            input.update(raw, 1.0 / 60.0);
+            if (input.pressed(siu::Button::R)) bank = (bank + 1) % siu::kNumBanks;
+            for (int i = 0; i < grid::kNumButtons; ++i) {
+                if (input.pressed(grid::kButtons[i])) ++slow[bank * siu::kPadsPerBank + i];
+            }
+            noise = noise * 1664525u + 1013904223u;
+            if ((noise >> 24) < 8) padsShow = !padsShow;
+            world.pads.caughtUp(padsShow, bank, false);
+            // Where the frame read the buttons itself, it has seen every move there was when it began.
+            // Where it went by the feeding thread, it has seen what that thread's finished turns have,
+            // and of a turn that was still under way it cannot know.
+            const bool wentByTheirs = world.pads.reading();
+            ++(wentByTheirs ? theirs : mine);
+            world.uiSaw.store(wentByTheirs ? std::min(moves, feedTurned) : moves);
+            if (((noise >> 16) & 0xFF) < 96) std::this_thread::yield();
+        }
+    });
+
+    const int kMoves = 60000;
+    uint32_t noise = 2026;
+    uint32_t held = 0;
+    int bank = 0;
+    bool stuck = false;
+    const auto started = std::chrono::steady_clock::now();
+    for (int move = 1; move <= kMoves && !stuck; ++move) {
+        noise = noise * 1664525u + 1013904223u;
+        const int which = static_cast<int>((noise >> 16) % 9);  // one of the eight pads, or the next bank
+        const uint32_t button = which < grid::kNumButtons ? grid::kButtons[which] : siu::Button::R;
+        held ^= button;
+        if (held & button) {
+            if (which < grid::kNumButtons) {
+                ++downs[bank * siu::kPadsPerBank + which];
+            } else {
+                bank = (bank + 1) % siu::kNumBanks;
+            }
+        }
+        world.buttons.store(held);
+        world.moves.store(static_cast<uint64_t>(move));
+        if (move % 61 == 0) world.wanted.store(!world.wanted.load());
+        while (world.uiSaw.load() < static_cast<uint64_t>(move)) {
+            std::this_thread::yield();
+            stuck = std::chrono::steady_clock::now() - started > std::chrono::seconds(120);
+            if (stuck) break;
+        }
+    }
+    world.stop.store(true);
+    feed.join();
+    ui.join();
+    // Two more frames, for what the feeding thread answered at the very end.
+    for (int i = 0; i < 2; ++i) {
+        world.pads.beforeRead(0, false);
+        siu::RawInput raw;
+        raw.buttons = held;
+        world.pads.afterRead(raw);
+        world.pads.caughtUp(false, 0, false);
+    }
+
+    CHECK(!stuck);
+    long total = 0, fastTotal = 0, different = 0;
+    for (int pad = 0; pad < siu::kNumPads; ++pad) {
+        if (fast[pad] + slow[pad] != downs[pad]) ++different;
+        total += downs[pad];
+        fastTotal += fast[pad];
+    }
+    CHECK_EQ(different, 0);
+    CHECK(total > kMoves / 3);
+    CHECK(fastTotal > 100);          // the feeding thread did get to read...
+    CHECK(fastTotal < total - 100);  // ...and the UI too
+    CHECK(theirs > 1000);
+    CHECK(mine > 1000);
+    CHECK(world.pads.stats().terms > 10);
+    CHECK_EQ(world.pads.stats().hits, fastTotal);  // and the UI was told about every hit that thread started
+    CHECK(!world.pads.reading());
+}
+
 struct TestCase {
     const char* name;
     void (*run)();
@@ -5289,8 +6673,14 @@ const TestCase kTests[] = {
     {"log", testLog},
     {"input buttons and sticks", testInputButtons},
     {"input touches", testInputTouches},
+    {"input: presses that were answered", testInputAnsweredPresses},
     {"where the pads sit", testPadGrid},
     {"a hit from the audio thread", testEnginePlaysAtOnce},
+    {"quick pads: who reads the buttons", testQuickPadsWhoReads},
+    {"quick pads: what is answered", testQuickPadsAnswers},
+    {"quick pads: what comes first", testQuickPadsWhatComesFirst},
+    {"quick pads: every press once", testQuickPadsEveryPressOnce},
+    {"quick pads: two threads", testQuickPadsTwoThreads},
     {"json", testJson},
     {"keys file", testKeys},
     {"song names", testSongNames},
