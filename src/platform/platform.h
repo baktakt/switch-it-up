@@ -8,6 +8,7 @@
 #include <SDL.h>
 
 #include "app/input.h"
+#include "app/quick_pads.h"
 
 namespace siu {
 namespace platform {
@@ -81,6 +82,21 @@ int16_t* directAudioPiece();
 
 // Queues the piece that was just filled in. The next update hands it over.
 bool directAudioQueue();
+
+// --- Buttons and touches for the thread that feeds the sound -----------------
+//
+// readInput() is for the UI thread, once per picture. Where sound is fed
+// directly, the thread that feeds it can look at the buttons and the touch
+// screen as well, at every tick, so that a hit on a pad does not wait for the
+// picture. app/quick_pads.h says who looks when.
+
+// True where readQuickInput() works.
+bool quickInputAvailable();
+
+// The buttons and the touches as they are right now, the same ones that
+// readInput() reports. It does not wait, allocate or log: it is for the
+// feeding thread, between directAudioOpen() and directAudioClose().
+void readQuickInput(QuickSample& sample);
 
 // Asks the player for one line of text: the system keyboard on the Switch.
 // Blocks until they are done. False when they cancelled, or where there is no

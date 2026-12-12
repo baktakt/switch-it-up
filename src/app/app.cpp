@@ -242,6 +242,11 @@ bool App::init(const AppOptions& options) {
     } else {
         audioBufferKept_ = settings.audioBuffer;
         audioBuffered_ = settings.audioBuffered;
+        quickPadsOn_ = settings.quickPads;
+        if (!quickPadsOn_ && platform::quickInputAvailable()) {
+            logLine("pads: settings.txt says quick-pads off, so the buttons are read once per picture");
+        }
+        audio_.setQuickPads(&quickPads_);
         if (!openAudio()) {
             logLine("no audio device: %s", SDL_GetError());
             toast("no audio device found", 4.0f);
@@ -284,6 +289,27 @@ void App::shutdown() {
                 kSlowFrameTime * 1000.0, worstFrame_ * 1000.0);
     }
     if (audio_.direct()) logDirectAudio(audio_.directState());
+    // How the pads that do not wait for the picture did, where there could be any: see app/quick_pads.h.
+    const QuickPads::Stats& quick = quickPads_.stats();
+    if (quick.terms > 0) {
+        logLine("pads: %u hits were started by the thread that feeds the sound and %ld by the screen", quick.hits,
+                screenHits_);
+        if (quick.sooner > 0) {
+            logLine(
+                "pads: %u of those hits came after the picture before had looked, and sounded %.1f ms sooner than "
+                "the next picture could have found them, on average (%.1f ms at the most)",
+                quick.sooner, static_cast<double>(quick.soonerSum) / 1000.0 / quick.sooner,
+                static_cast<double>(quick.soonest) / 1000.0);
+        }
+        if (quick.terms > 1 || quick.takenBack > 0) {
+            logLine(
+                "pads: that thread took the buttons over %u times, and %u times it stood still and the screen "
+                "took them back",
+                quick.terms, quick.takenBack);
+        }
+    } else if (platform::quickInputAvailable()) {
+        logLine("pads: %ld hits, all of them started by the screen", screenHits_);
+    }
     if (audioHealth_.windows() > 0) {
         logLine(
             "audio: %d frames per buffer, the sound card took %.1f%% of real time at its worst, %d of %d checks "
@@ -343,8 +369,13 @@ void App::run() {
         }
         dt = std::min(dt, kMaxFrameTime);
 
+        // Where the thread that feeds the sound reads the buttons, this frame goes by what that thread
+        // saw, and the hits it has started already are marked: see app/quick_pads.h.
+        quickPads_.beforeRead(AudioOutput::clockNanoseconds(),
+                              quickPadsOn_ && audio_.direct() && platform::quickInputAvailable());
         RawInput raw;
         platform::readInput(raw);
+        quickPads_.afterRead(raw);
         input_.update(raw, dt);
         frame(dt);
     }
@@ -519,6 +550,7 @@ void App::saveSettingsFile() {
     settings.rumble = ui.rumble;
     settings.audioBuffer = audioBufferKept_;
     settings.audioBuffered = audioBuffered_;
+    settings.quickPads = quickPadsOn_;
     settingsChanged_ = false;
     const bool ok = makeDirectories(dataDir_.substr(0, dataDir_.size() - 1)) && saveSettings(settings, settingsPath_);
     if (!ok) logLine("could not save %s", settingsPath_.c_str());
@@ -557,6 +589,21 @@ void App::update(double dt) {
     pollLibrary();
     updateMotion(dt);
 
+    // Hits that sound already: the thread that feeds the sound found them before this frame did.
+    for (int i = 0; i < quickPads_.answerCount(); ++i) noteQuickAnswer(quickPads_.answer(i));
+    if (quickPads_.reading() && !quickAnnounced_) {
+        quickAnnounced_ = true;
+        logLine("pads: the thread that feeds the sound reads the buttons and the touch screen from now on");
+    }
+    if (quickPads_.stats().takenBack > quickTakenBack_) {
+        // A few lines at most: if it happens at all, it may happen all day.
+        if (quickTakenBack_ < 5) {
+            logLine(
+                "pads: the thread that feeds the sound stood still, the screen reads the buttons itself for a while");
+        }
+        quickTakenBack_ = quickPads_.stats().takenBack;
+    }
+
     swayHasButtons_ = false;
     handleButtons(dt);
     handleTouches(dt);
@@ -578,6 +625,27 @@ void App::update(double dt) {
 
     updateAnimations(dt);
     updateAutosave(dt);
+
+    // Everything this frame's input asks for is done. What a hit means from here on, for the thread that
+    // answers hits before the next frame sees them: it waits for this word after every press that could
+    // change it. So this stays the last thing that update() does.
+    quickPads_.caughtUp(running_ && padsTakeHits(), ui.bank, ui.recordLatch);
+}
+
+// True while a pad button or a finger on a pad means a hit on that pad and nothing else: the pads are
+// showing, and no panel lies over them.
+bool App::padsTakeHits() const {
+    return ui.module == Module::Pads && !ui.petPickerOpen && !ui.helpOpen && !soundBrowserOpen() && !songsPanelOpen();
+}
+
+// A hit that was answered before this frame saw it (see app/quick_pads.h): its sound plays already, or
+// its track is to be cleared. What is left to do is what the screen does about a hit.
+void App::noteQuickAnswer(const QuickPads::Answer& answer) {
+    if (answer.pad < 0 || answer.pad >= kNumPads) return;
+    // The pad was found on the bank that showed when it was hit. If another one shows by now, or another
+    // screen, the selection stays where the player has put it since.
+    if (ui.module == Module::Pads && answer.pad / kPadsPerBank == ui.bank) selectPad(answer.pad);
+    if (answer.erase) clearPadTrack(answer.pad);
 }
 
 void App::handleButtons(double dt) {
@@ -669,6 +737,14 @@ void App::handleTouches(double dt) {
     for (Touch& touch : input_.touches()) {
         if (!touch.began) continue;
         touch.zone = Zone::None;
+        if (touch.quickPad >= 0) {
+            // This finger's landing was a hit on a pad, and it has been answered (see app/quick_pads.h).
+            // It is that pad's finger now, or nobody's if the pads do not show any more: nothing else
+            // may take it for a tap of its own.
+            touch.zone = padsTakeHits() ? Zone::Pad : Zone::Blocked;
+            touch.index = touch.quickPad;
+            continue;
+        }
         if (ui.petPickerOpen) {
             petPicker_->claim(*this, touch);
         } else if (ui.helpOpen) {
@@ -920,15 +996,20 @@ void App::hitPad(int pad, float velocity) {
     if (pad < 0 || pad >= kNumPads) return;
     selectPad(pad);
     if (ui.erasing) {
-        const int pattern = engine_.currentPattern();
-        if (engine_.trackHasSteps(pattern, pad)) {
-            rememberForUndo();
-            engine_.clearTrack(pattern, pad);
-            toast("cleared " + sounds_.pad(pad).name);
-        }
+        clearPadTrack(pad);
         return;
     }
+    ++screenHits_;
     engine_.triggerPad(pad, velocity);
+}
+
+// Empties the track of a pad in the pattern that plays: what a hit does while ZL and ZR are held.
+void App::clearPadTrack(int pad) {
+    const int pattern = engine_.currentPattern();
+    if (!engine_.trackHasSteps(pattern, pad)) return;
+    rememberForUndo();
+    engine_.clearTrack(pattern, pad);
+    toast("cleared " + sounds_.pad(pad).name);
 }
 
 void App::selectPad(int pad) {

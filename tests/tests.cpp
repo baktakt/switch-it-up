@@ -384,6 +384,26 @@ void testSettings() {
     CHECK(siu::parseSettings(settings,
                              "switch-it-up settings 1\npet dog\n"));  // a file without the line: back to the usual
     CHECK(!settings.audioBuffered);
+    // The pads that do not wait for the picture: on unless a player writes "quick-pads off", and the
+    // app keeps that line too.
+    CHECK(settings.quickPads);
+    CHECK(siu::serializeSettings(settings).find("quick-pads") == std::string::npos);
+    CHECK(siu::parseSettings(settings, "switch-it-up settings 1\npet cat\nquick-pads off\n"));
+    CHECK(!settings.quickPads);
+    CHECK(settings.pet == Pet::Cat);
+    {
+        siu::Settings read;
+        CHECK(siu::parseSettings(read, siu::serializeSettings(settings)));
+        CHECK(!read.quickPads);
+        CHECK(read.pet == Pet::Cat);
+    }
+    for (const char* other : {"on", "Off", "no", "0", ""}) {
+        CHECK(siu::parseSettings(settings, std::string("switch-it-up settings 1\nquick-pads ") + other + "\n"));
+        CHECK(settings.quickPads);
+    }
+    CHECK(siu::parseSettings(settings, "switch-it-up settings 1\nquick-pads off\n"));
+    CHECK(siu::parseSettings(settings, "switch-it-up settings 1\npet dog\n"));
+    CHECK(settings.quickPads);
     // How the motion sensors are used, and whether a note can be felt: only written when it is not the usual.
     using siu::MotionMode;
     CHECK(settings.motion == MotionMode::On);

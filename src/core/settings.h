@@ -8,6 +8,7 @@
 //     pet dog
 //     audio-buffer 2048
 //     audio-output buffered
+//     quick-pads off
 //     motion flip-lean
 //     rumble off
 //
@@ -39,6 +40,12 @@ struct Settings {
     // writes this on its own. It is the way out for a console on which the
     // direct way plays badly and does not notice.
     bool audioBuffered = false;
+    // False for "quick-pads off": where sound is fed directly, the thread
+    // that feeds it also reads the pads, so a hit does not wait for the next
+    // picture (see app/quick_pads.h). With this line the app reads them once
+    // per picture again, as it does everywhere else. The app never writes it
+    // on its own either: it is there to compare, and in case of trouble.
+    bool quickPads = true;
 };
 
 // "dog", "cat" or "neither", the words used in the file and on screen. Empty for Unset.

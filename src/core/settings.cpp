@@ -42,6 +42,7 @@ std::string serializeSettings(const Settings& settings) {
     if (settings.pet != Pet::Unset) text += std::string("pet ") + petName(settings.pet) + "\n";
     if (validAudioBuffer(settings.audioBuffer)) text += "audio-buffer " + std::to_string(settings.audioBuffer) + "\n";
     if (settings.audioBuffered) text += "audio-output buffered\n";
+    if (!settings.quickPads) text += "quick-pads off\n";
     // Only what differs from the usual is written, so the file stays as short as the player left it.
     if (settings.motion != MotionMode::On) text += std::string("motion ") + motionModeName(settings.motion) + "\n";
     if (!settings.rumble) text += "rumble off\n";
@@ -80,6 +81,9 @@ bool parseSettings(Settings& settings, const std::string& text) {
         } else if (key == "audio-output") {
             // "direct" is what the app does anyway where it can.
             settings.audioBuffered = value == "buffered";
+        } else if (key == "quick-pads") {
+            // "on" is what the app does anyway where it can.
+            settings.quickPads = value != "off";
         }
     }
     return true;

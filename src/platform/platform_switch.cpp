@@ -26,6 +26,10 @@ namespace platform {
 namespace {
 
 PadState pad;
+// The same controllers once more, for the thread that feeds the sound (see
+// readQuickInput()). libnx keeps what it knows about them in here and nowhere
+// else, so each thread that reads them has its own.
+PadState quickPad;
 
 // ---- Motion sensors ----
 
@@ -231,6 +235,90 @@ const ButtonMap kButtons[] = {
     {HidNpadButton_StickR, Button::StickR},
 };
 
+// The buttons and the touches: what readInput() and readQuickInput() have in
+// common. Nothing in here waits for anything. libnx reads the controllers and
+// the touch screen out of memory that the system shares with the app, without
+// a call to the system and without a lock, so it may be done on any thread, as
+// long as each has its own PadState. Returns the number the console gave its
+// latest look at the touch screen, 0 when it has none.
+u64 readButtonsAndTouches(PadState& state, uint32_t& buttons, int& touchCount, RawInput::Point* touches) {
+    padUpdate(&state);
+    const u64 held = padGetButtons(&state);
+    for (const ButtonMap& map : kButtons) {
+        if (held & map.native) buttons |= map.button;
+    }
+
+    // The touch screen reports 1280x720 coordinates, the same space the UI is drawn in.
+    HidTouchScreenState touch = {};
+    if (hidGetTouchScreenStates(&touch, 1) == 0) return 0;
+    for (s32 i = 0; i < touch.count && touchCount < kMaxTouches; ++i) {
+        RawInput::Point& point = touches[touchCount++];
+        point.id = static_cast<int>(touch.touches[i].finger_id);
+        point.x = static_cast<float>(touch.touches[i].x);
+        point.y = static_cast<float>(touch.touches[i].y);
+    }
+    return touch.sampling_number;
+}
+
+// ---- How often the console looks ----
+//
+// The console itself looks at its buttons and at its touch screen only so
+// many times a second, and a hit waits for that as well, whoever reads it
+// afterwards. Every look has a number, one higher than the look before. Two
+// seconds of counting, a little after the start, tell the log how often.
+// (That is how often the console writes down what its controllers say. A
+// controller may tell it something new less often.)
+
+struct Cadence {
+    bool done = false;
+    int frames = 0;  // since the controllers were last seen to change
+    u32 style = 0;
+    u64 startTick = 0;
+    u64 buttonsAtStart = 0;
+    u64 touchAtStart = 0;
+};
+Cadence cadence;
+constexpr int kCadenceSettles = 90;  // frames before the counting starts
+
+// The number of the latest look at the buttons of the controllers in use.
+u64 buttonLookNumber(u32 style) {
+    HidNpadCommonState state = {};
+    size_t got = 0;
+    if (style & HidNpadStyleTag_NpadJoyDual) {
+        got = hidGetNpadStatesJoyDual(HidNpadIdType_No1, &state, 1);
+    } else if (style & HidNpadStyleTag_NpadFullKey) {
+        got = hidGetNpadStatesFullKey(HidNpadIdType_No1, &state, 1);
+    } else if (style & HidNpadStyleTag_NpadHandheld) {
+        got = hidGetNpadStatesHandheld(HidNpadIdType_Handheld, &state, 1);
+    }
+    return got > 0 ? state.sampling_number : 0;
+}
+
+void noteCadence(u32 style, u64 touchLook) {
+    if (cadence.done) return;
+    if (style != cadence.style || style == 0) {
+        // Other controllers than before, or none: start over.
+        cadence.style = style;
+        cadence.frames = 0;
+        return;
+    }
+    if (++cadence.frames < kCadenceSettles) return;
+    const u64 now = armGetSystemTick();
+    const u64 buttonLook = buttonLookNumber(style);
+    if (cadence.frames == kCadenceSettles) {
+        cadence.startTick = now;
+        cadence.buttonsAtStart = buttonLook;
+        cadence.touchAtStart = touchLook;
+        return;
+    }
+    const double seconds = static_cast<double>(armTicksToNs(now - cadence.startTick)) * 1e-9;
+    if (seconds < 2.0) return;
+    cadence.done = true;
+    logLine("controllers: the console looks at its buttons %.0f times a second and at its touch screen %.0f times",
+            static_cast<double>(buttonLook - cadence.buttonsAtStart) / seconds,
+            static_cast<double>(touchLook - cadence.touchAtStart) / seconds);
+}
+
 }  // namespace
 
 void init() {
@@ -243,6 +331,7 @@ void init() {
     // One player, on the attached Joy-Cons or on any standard controller.
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     padInitializeDefault(&pad);
+    padInitializeDefault(&quickPad);
     hidInitializeTouchScreen();
     startSensors();
     startMotors();
@@ -261,11 +350,7 @@ bool acceleratedDrawing() { return true; }
 void handleEvent(const SDL_Event&) {}
 
 void readInput(RawInput& input) {
-    padUpdate(&pad);
-    const u64 held = padGetButtons(&pad);
-    for (const ButtonMap& map : kButtons) {
-        if (held & map.native) input.buttons |= map.button;
-    }
+    const u64 touchLook = readButtonsAndTouches(pad, input.buttons, input.touchCount, input.touches);
 
     // libnx reports up as positive, the app wants screen directions.
     const HidAnalogStickState left = padGetStickPos(&pad, 0);
@@ -275,22 +360,12 @@ void readInput(RawInput& input) {
     input.rightX = static_cast<float>(right.x) / JOYSTICK_MAX;
     input.rightY = -static_cast<float>(right.y) / JOYSTICK_MAX;
 
-    // The touch screen reports 1280x720 coordinates, the same space the UI is drawn in.
-    HidTouchScreenState touch = {};
-    if (hidGetTouchScreenStates(&touch, 1) > 0) {
-        for (s32 i = 0; i < touch.count && input.touchCount < kMaxTouches; ++i) {
-            RawInput::Point& point = input.touches[input.touchCount++];
-            point.id = static_cast<int>(touch.touches[i].finger_id);
-            point.x = static_cast<float>(touch.touches[i].x);
-            point.y = static_cast<float>(touch.touches[i].y);
-        }
-    }
-
     // Motion. A pair held apart has a sensor in each hand. Otherwise there is
     // one: in a controller in one piece if there is one, else in the console.
     const u32 style = padGetStyleSet(&pad);
     const u32 attributes = padGetAttributes(&pad);
     noteControllers(style, attributes);
+    noteCadence(style, touchLook);
     if (style & HidNpadStyleTag_NpadJoyDual) {
         // A Joy-Con that is not connected is not asked. If neither says it is, both are: the sensors know best.
         const bool leftThere = attributes & HidNpadAttribute_IsLeftConnected;
@@ -303,6 +378,12 @@ void readInput(RawInput& input) {
         readSensor(kConsoleSensor, input.motion[1]);
     }
     updateBuzz(style);
+}
+
+bool quickInputAvailable() { return true; }
+
+void readQuickInput(QuickSample& sample) {
+    readButtonsAndTouches(quickPad, sample.buttons, sample.touchCount, sample.touches);
 }
 
 void buzz(int hand, float strength, float hertz) {

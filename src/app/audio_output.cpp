@@ -52,6 +52,7 @@ bool AudioOutput::openDirect(Engine& engine, std::string& problem) {
     bufferFrames_ = platform::kDirectAudioPieceFrames;
     mix_.assign(static_cast<size_t>(kChunkFrames) * 2, 0.0f);
     feed_.reset();
+    quickPadsRead_ = quickPads_ && platform::quickInputAvailable();
     for (std::atomic<uint32_t>& value : shared_) value.store(0);
     feedQuit_.store(false);
     feedThread_ = SDL_CreateThread(&AudioOutput::feedMain, "sound feed", this);
@@ -72,6 +73,10 @@ void AudioOutput::close() {
         feedThread_ = nullptr;
         platform::directAudioClose();
     }
+}
+
+uint64_t AudioOutput::clockNanoseconds() {
+    return toNanoseconds(SDL_GetPerformanceCounter(), SDL_GetPerformanceFrequency());
 }
 
 bool AudioOutput::latestRequest(uint64_t& framesBefore, double& askedAt) const {
@@ -149,10 +154,10 @@ int AudioOutput::feedMain(void* user) {
     return 0;
 }
 
-// The thread of the direct way. Every tick of the device's sound system wakes it. It asks
-// the system how far it is, lets the feed decide how many pieces that calls for, renders
-// them and hands them over. Like every audio thread it must not wait for anything else:
-// no allocation, no locks, no files, no log.
+// The thread of the direct way. Every tick of the device's sound system wakes it. It looks
+// at the pads, asks the system how far it is, lets the feed decide how many pieces that
+// calls for, renders them and hands them over. Like every audio thread it must not wait
+// for anything else: no allocation, no locks, no files, no log.
 void AudioOutput::feedLoop() {
     platform::audioThreadStarted();
     const uint64_t frequency = SDL_GetPerformanceFrequency();
@@ -173,6 +178,16 @@ void AudioOutput::feedLoop() {
         silentWaits = 0;
         const uint64_t wokeAt = SDL_GetPerformanceCounter();
         ticks += clock.wake(toNanoseconds(wokeAt, frequency));
+
+        // The pads first. A hit that is there now sounds in the piece that is rendered next,
+        // without waiting for the UI to find it: see app/quick_pads.h.
+        if (quickPadsRead_ && quickPads_->beginTurn()) {
+            QuickSample sample;
+            platform::readQuickInput(sample);
+            QuickPads::Hit hits[QuickPads::kMaxHits];
+            const int count = quickPads_->turn(sample, toNanoseconds(wokeAt, frequency), engine_->recording(), hits);
+            for (int i = 0; i < count; ++i) engine_->playPad(hits[i].pad, hits[i].velocity, hits[i].record);
+        }
 
         // The news first: only with it the feed can tell what is missing.
         uint32_t played = 0;
