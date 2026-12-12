@@ -5203,8 +5203,12 @@ const TestCase kTests[] = {
 
 }  // namespace
 
-int main() {
+// Without arguments all tests run. With one, only those whose name has it in it.
+int main(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);  // so that what was checked is on record if a test ends the program
+    const char* only = argc > 1 ? argv[1] : "";
     for (const TestCase& test : kTests) {
+        if (!std::strstr(test.name, only)) continue;
         const int before = failures;
         test.run();
         std::printf("%s %s\n", failures == before ? "ok  " : "FAIL", test.name);
