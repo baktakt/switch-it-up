@@ -122,6 +122,19 @@ round of testing on real consoles.
   buffers by itself, with a note on the screen, if the new way does not
   hold up. The line `audio-output buffered` in `settings.txt` keeps it on
   the buffers.
+- On the Switch a hit on the pads screen no longer waits for the next
+  picture. The app used to read its buttons and its touch screen once per
+  picture, so a hit waited 8 ms on average and up to 17 before its sound
+  even started, and longer when a picture took long to draw. Now the part
+  of the app that feeds the sound, which wakes up every 5 ms, reads them as
+  well and starts a pad's sound right away. Every hit still sounds exactly
+  once, and a hit right after a bank change still plays the new bank. The
+  order of two presses counts to 5 ms now: ZL or the button for another
+  bank has to be down before the pad, where a pad that was a moment early
+  used to be forgiven if both fell into the same picture. If that part ever
+  stops, the app reads the pads the old way by itself. The line
+  `quick-pads off` in `settings.txt` keeps it on the old way. This has not
+  been tried on a console yet.
 - The sound of the engine arrives 2 ms later than before: the time the
   limiter needs to see a loud moment coming.
 - `-` now walks through five screens: pads, sequencer, drift, sway and

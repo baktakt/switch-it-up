@@ -30,7 +30,7 @@ ends.
 | Thread | Runs | Talks to the others through |
 | --- | --- | --- |
 | UI (main) | Input, update, draw, 60 times a second | Engine commands and atomics |
-| Audio (started by SDL) | `AudioOutput::callback`, or `AudioOutput::feedLoop` when sound is fed to the Switch directly. Both call `Engine::render`, and only one of them exists at a time | Atomics it publishes |
+| Audio (started by SDL) | `AudioOutput::callback`, or `AudioOutput::feedLoop` when sound is fed to the Switch directly. Both call `Engine::render`, and only one of them exists at a time. The second also reads the buttons and the touch screen, for the [pads that do not wait for the picture](#pads-that-do-not-wait-for-the-picture) | Atomics it publishes |
 | Loader (short-lived) | Reads your WAV files when the app starts | A locked list the UI thread empties in `SoundBank::poll` |
 | Song starter (short-lived) | Sends one request to the Claude API and reads the answer | A locked result the songs panel takes in `SongsPanel::update` |
 | Library worker | Downloads the list of the sound library and single sounds, and reads sounds from the card | A locked queue of jobs and a locked list of results the UI thread empties in `SoundLibrary::poll` |
@@ -55,6 +55,12 @@ The UI thread reaches the engine in two ways:
   the pattern itself. Every step of every pattern is one `std::atomic<uint16_t>`
   holding velocity and pitch, so the UI can paint steps while the sequencer
   reads them.
+
+Where the audio thread finds a pad hit itself (see
+[Pads that do not wait for the picture](#pads-that-do-not-wait-for-the-picture)),
+it starts the sound with `Engine::playPad`, between two blocks. That call
+applies the commands that are waiting first, so a hit and whatever the UI
+asked for before it keep their order.
 
 In the other direction the engine publishes what the screen needs (current
 step, position in the bar, trigger counters per pad, peak level) as atomics.
@@ -440,9 +446,77 @@ A touch belongs to the widget that claims it on the frame it lands
 what keeps a swipe that started on the step grid from pressing a button in the
 top bar on its way.
 
-Every pad hit, whatever its source, goes through `App::hitPad`. The screens
-never call the engine's trigger directly, so recording, erasing and the
-animations behave the same for touch, buttons and keyboard.
+Every pad hit that the UI finds, whatever its source, goes through
+`App::hitPad`. The screens never call the engine's trigger directly, so
+recording, erasing and the animations behave the same for touch, buttons and
+keyboard. On the Switch most hits on the pads screen are found by another
+thread first, and that is the next section.
+
+### Pads that do not wait for the picture
+
+Reading the input once per frame means that a hit waits for the next frame
+before its sound can start: 8 ms on average at 60 frames a second, 17 at
+most, and longer when a frame takes long to draw. For everything but a pad
+that does not matter. For a pad it is most of what is left of the delay once
+the sound is fed directly (see
+[Directly, on the Switch](#directly-on-the-switch)).
+
+The thread that feeds the sound wakes up every 5 ms anyway. So on the Switch
+it reads the buttons and the touch screen too, at every tick, and starts a
+pad's sound itself, in the piece it renders next. `app/quick_pads.h` is the
+agreement between that thread and the UI thread about who does what. It has
+no SDL and no libnx in it, and its header explains it in full. In short:
+
+- **One reader at a time.** If both threads looked at the buttons, each at
+  its own moments, both would find the same press, and it would sound
+  twice. So the UI thread offers the reading to the feeding thread, together
+  with what it has seen itself. From the turn that takes the offer on, the
+  feeding thread reads and the UI goes by its reports: `RawInput` is filled
+  from the latest one, with the presses that were answered already marked
+  (`RawInput::answeredButtons`, `RawInput::Point::quickPad`). `Input` does
+  not report those as pressed, so nothing answers them a second time. Whose
+  turn it is to read is one atomic number that changes by compare and swap,
+  and each thread looks at the device only after it has made sure of that
+  number. So all looks are in one line, each later than the one before, and
+  nothing depends on a thread being on time.
+- **Only hits.** The feeding thread answers one of the eight pad buttons
+  going down and a finger landing on a pad, and only while the UI says that
+  the pads show with nothing over them. ZL, ZR and the bank mean what they
+  mean in `App::update`. Clearing a track, with ZL and ZR held, is passed to
+  the UI as a note and makes no sound. Everything else is the UI's,
+  untouched.
+- **First things first.** Other presses change what a hit means: the next
+  bank, another screen, a panel that opens. So after any press that is not a
+  hit, and after any hit that it left to the UI, the feeding thread answers
+  nothing until the UI says that it has caught up. That is
+  `QuickPads::caughtUp`, the last thing `App::update` does, and it has to
+  stay the last. A hit that comes right after `r` plays the new bank, as it
+  did when the UI read everything, and two hits never swap places.
+- **A way back.** When the feeding thread stops reporting, the UI takes the
+  reading back between two of its turns, reads for itself as before, and
+  offers again later. The same happens when the direct way to play sound
+  closes. The line `quick-pads off` in `settings.txt` keeps the reading with
+  the UI for good.
+
+With this the order of two presses counts to 5 ms, where it used to count to
+a frame. A pad that goes down a moment before ZL or `r` plays what showed
+before it. The frame used to forgive that whenever both fell into it. And
+the order is the one in which the console reports the presses. It looks at
+its buttons and at its touch screen at moments of their own (see
+[Switch specifics](#switch-specifics)), so a finger and a button that are a
+few milliseconds apart can be reported the other way round, whoever reads.
+
+What is gained is the wait for the frame, and only for hits on the pads
+screen. A hit in the sequencer, a note on sway or drift and a tap in the
+sound browser go the old way. The log says at the end of a run how many hits
+each thread started, and for the hits that the feeding thread found first,
+how much sooner than the next frame it found them.
+
+`platform::readQuickInput` is the feeding thread's look at the device. It
+may be called from an audio thread because libnx (4.12 at the time of
+writing) reads buttons and touches out of memory that the console shares
+with the app: no call into the system and no lock. The feeding thread has a
+`PadState` of its own for it.
 
 ### Motion
 
@@ -525,11 +599,12 @@ device and not to a beat: the mascot they picked and, if the app had to
 enlarge them, the size of the sound buffers. They live in `settings.txt`
 next to the project, are written the same safe way, and are read once at
 the start. A file without a mascot means a first start: the app asks for
-one. One line is only ever written by hand, and the app keeps it when it
-writes the file again: `audio-output buffered`, for a console on which the
-direct way to play sound does not work out. The `motion` setting of the sway
-screen is kept here as well, and so is `rumble off`, which is written by
-hand too. Both lines are only there when they differ from the usual. A
+one. Some lines are only ever written by hand, and the app keeps them when
+it writes the file again: `audio-output buffered`, for a console on which
+the direct way to play sound does not work out, `quick-pads off`, for one on
+which the pads should be read by the UI alone, and `rumble off`. The
+`motion` setting of the sway screen is kept here as well. All of these lines
+are only there when they differ from the usual. A
 changed setting is written once the buttons have been still for a second,
 because a write to the card can hold a frame up.
 
@@ -559,6 +634,14 @@ is kept as `pad-sounds.txt.broken` and the pads keep their own sounds.
   Two more renderers do not follow the model: one plays nothing on a tick
   now and then, and one has news that is a tick older at some wake-ups. The
   feed has to find the first out and must not mind the second.
+- The agreement about who reads the pads (`app/quick_pads.h`) is tested in
+  three ways. Cases written by hand say who does what when. A model of a
+  player, a UI thread and a feeding thread lets the two take their steps in
+  an order that chance picks, for two minutes of playing at a time, with
+  threads that stand still and a reading that goes back and forth. And two
+  real threads run flat out against buttons that change under them. In all
+  of them every press has to have exactly one thing come of it, and a hit
+  that comes after the button for the next bank has to play that bank.
 - `switch-it-up --tour <dir>` drives the real app with scripted input and
   saves a picture of every screen. With `SDL_VIDEODRIVER=dummy` and
   `SDL_AUDIODRIVER=dummy` it needs neither a display nor a sound card. CI
@@ -587,11 +670,26 @@ is kept as `pad-sounds.txt.broken` and the pads keep their own sounds.
   `pretend:swallows`, `pretend:skips`, `pretend:wavers`, `pretend:hiccups`,
   `pretend:stutters` and `pretend:refuses` make the model misbehave in the
   ways listed in `platform_desktop.cpp`.
+- With that, `SIU_PRETEND_HANDS=100` adds a pretend player who hits pads a
+  hundred times: by button and by finger, with and without ZL, and now and
+  then with the button for the next bank just before a hit. The thread that
+  feeds the pretend renderer reads those hands the way it reads the buttons
+  on a console, and the log says at the end how many hits each thread
+  started. Together they have to be as many as were played. The keyboard
+  and the mouse are not read while those hands play.
 
 ## Switch specifics
 
 - Buttons and touch are read straight from libnx (`padUpdate`,
-  `hidGetTouchScreenStates`). SDL's joystick subsystem is not started.
+  `hidGetTouchScreenStates`). SDL's joystick subsystem is not started. The
+  thread that feeds the sound reads them as well, see
+  [Pads that do not wait for the picture](#pads-that-do-not-wait-for-the-picture).
+  The console itself looks at its buttons and its touch screen only so many
+  times a second, and no thread of the app can know of a press before that.
+  The log says once how often that is, in a line starting with
+  `controllers: the console looks at`. It counts how often the console
+  writes down what its controllers say. A controller may tell the console
+  something new less often than that.
 - The motion sensors are read from libnx as well. There are three ways to
   hold the controllers, and each has its own sensor handles: the console
   with the Joy-Cons on it (one sensor), a controller in one piece (one), and
